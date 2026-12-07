@@ -4,6 +4,12 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 ---
 
+## 0.8.22 — 2026-12-07
+
+- Normalize 0-byte `.db-wal` files created by SQLite WAL-mode read opens as absent WAL in `discoverLocalConversations`, preventing false concurrent-modification rejections during historical backfill while keeping non-empty WAL write detection intact.
+- Normalize Protobuf 3 omitted `outputTokens` (`undefined`) to `0` in `usageRecords()` only when associated `PLANNER_RESPONSE` steps confirm zero response text and zero tool calls and no output sub-counters exist, preserving `partial` warnings for genuinely missing or invalid counters.
+- Add bounded targeted backoff retries (`retryTimer` / `retryQueue`, up to `maxAutoRetries = 4`) in `DesktopUsage` so transient backfill failures self-heal without rescanning the full conversation library or stranding `retryingConversations`.
+
 ## 0.8.21 — 2026-11-27
 
 - Add a shared, non-invasive loopback CDP bootstrap (`compat/cdp_bootstrap.py`) so desktop installations work automatically on recent Antigravity builds that disable remote debugging by default, without modifying `Antigravity.app` or `resources/app.asar`.

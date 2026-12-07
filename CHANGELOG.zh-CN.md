@@ -4,6 +4,12 @@
 
 ---
 
+## 0.8.22 — 2026-12-07
+
+- **修复空 WAL 文件导致的回溯同步误判**：在 `discoverLocalConversations` 中将 SQLite WAL 模式只读打开产生的 0 字节 `.db-wal` 文件归一化为无 WAL（`null`），消除历史对话回溯时的并发修改误报，同时保留对非空 WAL 写入帧的严格拦截。
+- **精确归一化 Protobuf 3 零输出省略**：在 `usageRecords()` 中，仅当 `outputTokens`、`responseOutputTokens`、`thinkingOutputTokens` 均未返回且关联 `PLANNER_RESPONSE` 步骤确认无正文响应与工具调用时，将 `output` 归一化为 `0`（不计为不完整）；真实缺失或非法字段仍严格保留告警。
+- **有界定向自动退避重试**：在 `DesktopUsage` 中新增独立的 `retryTimer` / `retryQueue`（默认最多自动重试 4 次），对瞬时失败的对话按退避时间定向重试，不再全库重扫或长期停留在重试状态。
+
 ## 0.8.21 — 2026-11-27
 
 - **无侵入共享 CDP 引导**：新增跨插件共享引导模块（`compat/cdp_bootstrap.py`），在不修改 `Antigravity.app` 与 `resources/app.asar` 签名的前提下，适配新版 Antigravity 默认关闭 CDP 的机制。

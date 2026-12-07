@@ -1,11 +1,10 @@
-# Antigravity 仪表盘 v0.8.21 发版说明
+# Antigravity 仪表盘 v0.8.22 发版说明
 
 ### 核心更新与说明
 
-- **适配新版 Antigravity 默认关闭 CDP 的机制（零侵入）**：新增跨插件共享引导模块 `compat/cdp_bootstrap.py`，在不修改官方应用签名与 `resources/app.asar` 的前提下，自动打通本地回环 CDP 挂载链路（`--remote-debugging-port=0 --remote-debugging-address=127.0.0.1`）。
-- **macOS 自动引导与启动器**：安装时自动配置登录自启项（`com.moumouye.antigravity-cdp`）并现场编译 `/Applications/Antigravity Launcher.app`，内置当前会话防误杀守卫。完全退出客户端后请通过「Antigravity Launcher」重新打开（建议替换 Dock 原版图标）。
-- **Windows 快捷方式自动注入与无损还原**：自动为桌面、开始菜单与任务栏中的 Antigravity 快捷方式追加调试参数并启用登录自检守护；若之前固定在任务栏的旧图标未生效，取消固定后从桌面重新固定一次即可。
-- **多插件共享与命令增强**：支持与 `antigravity-font-settings`、`antigravity-timeline` 共用同一份引导底座与引用计数卸载；新增 `python manage.py setup-cdp` 一键修复命令与 `status` 中的 `cdpBootstrap` 状态展示，并兼容 Windows 非 UTF-8（`cp1252`）控制台输出。
+- **修复历史回溯空 WAL 文件误判**：在本地会话指纹采集（`discoverLocalConversations`）中将 SQLite WAL 模式只读打开产生的 0 字节 `.db-wal` 归一化为无 WAL，彻底解决历史对话回溯时误判「导入期间历史变更」并反复重试的问题，同时继续严格拦截非空 WAL 写入。
+- **精确处理 Protobuf 3 零输出省略**：仅当模型响应元数据未返回输出计数且关联 `PLANNER_RESPONSE` 步骤确认无正文输出与工具调用（如报错中断轮次）时，将输出归零并自动愈合既有账本记录；真正缺失或损坏的计数仍严格标记为不完整并保留告警。
+- **补齐有界定向退避重试**：为历史回溯瞬时失败增加独立的 `retryTimer` 与 `retryQueue`（默认最多自动重试 4 次），到期后仅对失败队列执行定向重试，不重扫全量历史库。
 
 ---
 
