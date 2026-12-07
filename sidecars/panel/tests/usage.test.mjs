@@ -80,3 +80,32 @@ test('legacy split account directories are merged into the unified ledger and ar
  assert.ok(names.includes(UNIFIED_SCOPE));assert.equal(names.filter(n=>n===a||n===b).length,0);
  assert.equal(names.filter(n=>n.startsWith('.merged-')).length,2);
 });
+
+test('proto3 omitted outputTokens normalizes to zero only on empty planner steps and heals prior partial rows',async t=>{
+ const emptyPlannerRaw={trajectory:{
+  steps:[{type:'CORTEX_STEP_TYPE_PLANNER_RESPONSE',metadata:{createdAt:'2026-11-29T09:17:37.206830Z'},plannerResponse:{response:'',toolCalls:[]}}],
+  generatorMetadata:[{stepIndices:[0],chatModel:{modelDisplayName:'Gemini 4 Neon (Medium)',usage:{apiProvider:'API_PROVIDER_GOOGLE_GEMINI',responseId:'proto3-zero-out',inputTokens:'2468',cacheReadTokens:'94141'}}}]
+ }};
+ const records=usageRecords(emptyPlannerRaw,id);
+ assert.equal(records.length,1);assert.equal(records[0].output,0);assert.equal(records[0].partial,false);
+
+ const ledger=await fixture(t);
+ // Simulate an older persisted partial row for the same request ID; re-ingesting heals it.
+ await mkdir(join(ledger.directory,UNIFIED_SCOPE),{recursive:true});
+ const staleRow={id:records[0].id,at:records[0].at,model:records[0].model,uncached:2468,cacheRead:94141,cacheWrite:0,output:null,partial:true,timeBasis:'planner-created'};
+ await writeFile(ledger.file(account,id),JSON.stringify({schema:1,account:UNIFIED_SCOPE,records:[staleRow]}));
+ assert.equal((await ledger.summary(account)).partialRequests,1);
+ await ledger.ingest(account,id,emptyPlannerRaw);
+ const healed=await ledger.summary(account);
+ assert.equal(healed.partialRequests,0);assert.equal(healed.totalTokens,2468+94141);
+
+ // Missing outputTokens remains partial whenever output actually occurred, step is missing, or sub-counters exist.
+ const withText=structuredClone(emptyPlannerRaw);withText.trajectory.steps[0].plannerResponse.response='ok';
+ assert.equal(usageRecords(withText,id)[0].output,null);assert.equal(usageRecords(withText,id)[0].partial,true);
+ const withTools=structuredClone(emptyPlannerRaw);withTools.trajectory.steps[0].plannerResponse.toolCalls=[{name:'run'}];
+ assert.equal(usageRecords(withTools,id)[0].output,null);assert.equal(usageRecords(withTools,id)[0].partial,true);
+ const noStep=structuredClone(emptyPlannerRaw);noStep.trajectory.generatorMetadata[0].stepIndices=[];
+ assert.equal(usageRecords(noStep,id)[0].output,null);assert.equal(usageRecords(noStep,id)[0].partial,true);
+ const withThinking=structuredClone(emptyPlannerRaw);withThinking.trajectory.generatorMetadata[0].chatModel.usage.thinkingOutputTokens='5';
+ assert.equal(usageRecords(withThinking,id)[0].output,null);assert.equal(usageRecords(withThinking,id)[0].partial,true);
+});

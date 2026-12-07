@@ -72,16 +72,26 @@ $$\mathcal{D} = \left\{ c \;\middle|\; c \in \text{invokeSubagent.conversationId
 | **日历日切分时区** | `Asia/Shanghai` (UTC+8) | 统一使用 `dateKey(time, 'Asia/Shanghai')` 切分，严禁使用本地宿主时区漂移 |
 | **汇率离线离散表** | 纯静态存储于 `pricing.mjs` | 离线计算，严禁在渲染和统计主链路上发起实时网络汇率请求 |
 
+### 4.1 历史回溯与字段完整性判定规范
+
+* **Protobuf 3 零输出省略归一化**：当 `outputTokens`、`responseOutputTokens` 与 `thinkingOutputTokens` 均未返回（`undefined`），且关联的 `PLANNER_RESPONSE` 步骤存在但未产出任何正文响应或工具调用（空输出/中断轮次）时，`output` 归一化为 `0`（不计入 `partialRequests`）；若步骤已产出响应或工具调用、无关联步骤、或字段值本身非法，则严格记为 `output: null` 并计入 `partialRequests`。
+* **本地会话指纹与空 WAL 归一化**：`discoverLocalConversations` 对 `.db-wal` 文件取样时，将 `0` 字节空 WAL（SQLite WAL 模式只读打开的常见副作用）归一化为无 WAL（`null`）；仅当 `.db-wal` 存在非空写入帧（`size > 0`）或主库/`brain` 元数据变化时才判定为签名变更。
+* **有界定向退避重试**：历史回溯遇到瞬时失败时，依据 `retryBaseMs`（默认 30s）指数退避并在 `retryAt` 到期后通过独立 `retryTimer` 仅对失败队列执行定向重试（上限 `maxAutoRetries = 4` 次），不触发全库重扫；超过上限的持久失败保持 `confirmedMissingConversations` 告警直至手动刷新或源文件变更。
+
 ---
 
 ## 5. 机械化断言与测试防线 (Verification Contract)
 
 * **关联自动化测试套件**：
   - [`sidecars/panel/tests/usage.test.mjs`](file:///Users/yemou/Documents/extentions/antigrative-dashboard/sidecars/panel/tests/usage.test.mjs)
+  - [`sidecars/panel/tests/usage-backfill.test.mjs`](file:///Users/yemou/Documents/extentions/antigrative-dashboard/sidecars/panel/tests/usage-backfill.test.mjs)
   - [`sidecars/panel/tests/task-usage.test.mjs`](file:///Users/yemou/Documents/extentions/antigrative-dashboard/sidecars/panel/tests/task-usage.test.mjs)
   - [`sidecars/panel/tests/delegated-usage.test.mjs`](file:///Users/yemou/Documents/extentions/antigrative-dashboard/sidecars/panel/tests/delegated-usage.test.mjs)
 * **核心活体防倒退反向断言**：
   1. `subagent tokens are recursively aggregated into root conversation summary`（子代理 Token 严格递归汇总至主会话）；
   2. `cache hit ratio handles zero inputTokens denominator without NaN/Infinity`（零输入分母平滑返回 0，无数值溢出）；
   3. `argon weekly quota strictly overrides shared group when present`（独立 Argon 周配额存在时绝对优先）；
-  4. `readBounded aborts with error when file exceeds 8MB limit`（超 8MB 账本文件物理阻断防爆内存）。
+  4. `readBounded aborts with error when file exceeds 8MB limit`（超 8MB 账本文件物理阻断防爆内存）；
+  5. `empty WAL files do not invalidate backfill signatures while non-empty WAL writes still reject`（0 字节 `.db-wal` 不误判并发修改，非空 `.db-wal` 仍严格拦截）；
+  6. `proto3 omitted outputTokens normalizes to zero only on empty planner steps`（仅空输出 `PLANNER_RESPONSE` 轮次将缺失 `outputTokens` 归零并自愈旧账本，其余缺失仍标为 `partial`）；
+  7. `bounded targeted retry resolves transient failures without full-library rescan`（瞬时失败按退避定向重试至就绪，持久失败达上限后停止自动重试）。

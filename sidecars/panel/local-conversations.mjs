@@ -5,8 +5,8 @@ import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 export const conversationId=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const digest=value=>createHash('sha256').update(value).digest('hex');
-async function stamp(file,directory=false){
- try{const s=await lstat(file,{bigint:true});if(s.isSymbolicLink()||!(directory?s.isDirectory():s.isFile()))return null;
+async function stamp(file,directory=false,{ignoreEmpty=false}={}){
+ try{const s=await lstat(file,{bigint:true});if(s.isSymbolicLink()||!(directory?s.isDirectory():s.isFile())||ignoreEmpty&&!directory&&s.size===0n)return null;
   return [s.size,s.mtimeNs,s.ctimeNs,s.ino].map(String).join(':');
  }catch(e){if(e.code==='ENOENT'||e.code==='ENOTDIR')return null;throw e;}
 }
@@ -37,7 +37,7 @@ export async function discoverLocalConversations({host,home=homedir(),limit=2000
    const values=[];
    for(const {file,directory}of parts){const value=await stamp(file,directory);if(value===null)return null;
     values.push([directory?'brain':'db',value]);
-    if(!directory)values.push(['wal',await stamp(file+'-wal')]);
+    if(!directory)values.push(['wal',await stamp(file+'-wal',false,{ignoreEmpty:true})]);
    }
    return digest(JSON.stringify(values));
   };

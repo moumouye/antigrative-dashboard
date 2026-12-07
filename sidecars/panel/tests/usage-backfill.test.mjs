@@ -163,3 +163,71 @@ test('old completed checkpoints recheck once to discover omitted delegated histo
  const usage=tracker(t,store,ledger);await usage.sync();assert.equal(reads,1);
  await usage.sync();assert.equal(reads,1,'The migration does not repeatedly reread ordinary settled history');
 });
+
+test('empty WAL files do not invalidate backfill signatures while non-empty WAL writes still reject',async t=>{
+ const {home,ledger}=await setup(t);
+ const app=join(home,'.gemini','antigravity','conversations'),db=join(app,id+'.db'),wal=db+'-wal';
+ await mkdir(app,{recursive:true});await writeFile(db,'sqlite-header');
+ const before=await discoverLocalConversations({home,host:'app'});
+ await writeFile(wal,'');
+ const emptyWal=await discoverLocalConversations({home,host:'app'});
+ assert.equal(emptyWal.conversations[0].signature,before.conversations[0].signature);
+ await rm(wal);
+
+ const store=baseStore();
+ store.client.trajectory=async()=>{await writeFile(wal,'');return raw(1);};
+ const usage=tracker(t,store,ledger,{discoverLocal:()=>discoverLocalConversations({home,host:'app'})});
+ await usage.sync();
+ assert.equal(usage.status,'ready');
+ assert.equal((await ledger.backfillState(account,'app'))[key(id)].state,'complete');
+
+ // Non-empty WAL write during import must still fail the stability check.
+ const otherDb=join(app,other+'.db'),otherWal=otherDb+'-wal';
+ await writeFile(otherDb,'sqlite-header');
+ store.client.trajectory=async cascade=>{if(cascade===other)await writeFile(otherWal,'new-wal-frame');return raw(1);};
+ await usage.sync(true);
+ assert.equal(usage.status,'partial');
+ assert.equal((await ledger.backfillState(account,'app'))[key(other)].state,'retry');
+});
+
+test('bounded targeted retry resolves transient failures without full-library rescan and stops after maxAutoRetries',async t=>{
+ const {ledger}=await setup(t);
+ let lists=0,discoveries=0,reads=0,fail=true;
+ const store={
+  identity:account,epoch:1,
+  listConversations:async()=>{lists++;return [{id,status:'CASCADE_RUN_STATUS_IDLE',modifiedAt:'2026-10-15T00:00:00Z',stepCount:2}];},
+  client:{trajectory:async()=>{reads++;if(fail)throw Error('transient');return raw(1);}}
+ };
+ const usage=tracker(t,store,ledger,{
+  retryBaseMs:25,continueDelay:5,maxAutoRetries:3,
+  discoverLocal:async()=>{discoveries++;return {conversations:[{id,signature:'one',readSignature:async()=>'one'}],errors:0};}
+ });
+ await usage.sync();
+ assert.equal(usage.retryingConversations,1);assert.equal(usage.confirmedMissingConversations,0);
+ assert.equal(usage.continuation,null,'targeted retry does not use continuation');
+ fail=false;
+ const deadline=Date.now()+5000;
+ while((usage.retryingConversations>0||usage.pending)&&Date.now()<deadline)await delay(10);
+ assert.equal(usage.status,'ready');assert.equal(usage.retryingConversations,0);assert.equal(usage.confirmedMissingConversations,0);
+ assert.equal(reads,2);assert.equal(lists,1);assert.equal(discoveries,1);
+ assert.equal((await ledger.backfillState(account,'app'))[key(id)].state,'complete');
+
+ // Persistent failure graduates to confirmedMissingConversations and stops after maxAutoRetries.
+ let persistentReads=0;
+ const {ledger:ledger2}=await setup(t);
+ const store2={
+  identity:account,epoch:1,
+  listConversations:async()=>[{id:other,status:'CASCADE_RUN_STATUS_IDLE',modifiedAt:'2026-10-15T00:00:00Z',stepCount:2}],
+  client:{trajectory:async()=>{persistentReads++;throw Error('persistent');}}
+ };
+ const usage2=tracker(t,store2,ledger2,{
+  retryBaseMs:15,continueDelay:5,maxAutoRetries:3,
+  discoverLocal:async()=>({conversations:[],errors:0})
+ });
+ await usage2.sync();
+ const end=Date.now()+5000;
+ while((usage2.retryTimer||usage2.pending)&&Date.now()<end)await delay(10);
+ assert.equal(persistentReads,3);
+ assert.equal(usage2.confirmedMissingConversations,1);assert.equal(usage2.retryingConversations,0);
+ usage2.dispose();
+});

@@ -74,13 +74,15 @@ export function usageRecords(raw,conversationId,{maxRows=Infinity,maxBytes=Infin
   const trajectory=raw?.trajectory||{},rows=new Map(),steps=trajectory.steps||[];let bytes=0;
   for(const [index,g] of (trajectory.generatorMetadata||[]).entries()){
     const chat=g.chatModel,u=chat?.usage;if(!u)continue;
-    const output=tokenCount(u.outputTokens),cache=requestCacheMetrics(u);
+    const planners=(g.stepIndices||[]).map(i=>Number.isInteger(i)&&i>=0?steps[i]:null).filter(s=>/PLANNER_RESPONSE/.test(String(s?.type||'')));
+    const hasPlannerOutput=planners.some(s=>Boolean(s.plannerResponse?.response)||Array.isArray(s.plannerResponse?.toolCalls)&&s.plannerResponse.toolCalls.length>0);
+    const zeroOutputAttempt=u.outputTokens===undefined&&u.responseOutputTokens===undefined&&u.thinkingOutputTokens===undefined&&planners.length>0&&!hasPlannerOutput;
+    const output=tokenCount(u.outputTokens)??(zeroOutputAttempt?0:null),cache=requestCacheMetrics(u);
     const uncached=cache?.uncachedTokens??tokenCount(u.inputTokens);
     const read=tokenCount(u.cacheReadTokens)??(u.cacheReadTokens===undefined?0:null);
     const write=tokenCount(u.cacheWriteTokens)??(u.cacheWriteTokens===undefined?0:null);
     // Empty failed-attempt records have no reported consumption.
     if([uncached,read,write,output].every(n=>n===null||n===0))continue;
-    const planners=(g.stepIndices||[]).map(i=>Number.isInteger(i)&&i>=0?steps[i]:null).filter(s=>/PLANNER_RESPONSE/.test(String(s?.type||'')));
     const times=planners.map(s=>stamp(s.metadata?.createdAt)).filter(t=>t!==null);
     const at=stamp(chat.chatStartMetadata?.createdAt)??(times.length?Math.min(...times):null);
     const identity=u.responseId?`response:${u.apiProvider||''}:${u.responseId}`:u.messageId?`message:${u.apiProvider||''}:${u.messageId}`:
@@ -349,7 +351,7 @@ export function weekStart(date){const d=new Date(date+'T00:00:00Z');d.setUTCDate
 
 export class DesktopUsage{
   constructor(store,ledger=new UsageLedger(),{host=null,discoverLocal=null,owns=()=>true,now=Date.now,sliceMs=3000,continueDelay=250,
-    maxCandidates=25,maxCandidatesPerSlice=25,maxPassMs=15000,maxMapEntries=4096,localScanMs=30000,
+    maxCandidates=25,maxCandidatesPerSlice=25,maxPassMs=15000,maxMapEntries=4096,localScanMs=30000,retryBaseMs=30000,maxAutoRetries=4,
     liveMaxConversations=16,liveMaxRows=8192,liveMaxBytes=4*1024*1024,liveMaxGroups=128,liveMaxRecoveryGuards=16,liveMaxRecoveries=256,liveRetryMs=1000,livePollMs=1000,liveRecoveryPollMs=1000,liveBackgroundPollMs=1000,liveBackgroundRetryMs=60000,pricing=null}={}){
     this.store=store;this.ledger=ledger;this.fingerprints=new Map();this.host=host;this.owns=()=>owns()===true;this.now=now;
     // Pricing is opt-in: hosts ask for it explicitly so tests and offline runs
@@ -359,7 +361,8 @@ export class DesktopUsage{
     this.discoverLocal=discoverLocal||(()=>host?discoverLocalConversations({host}):Promise.resolve({conversations:[],errors:0}));
     this.customDiscover=Boolean(discoverLocal);this.localScanMs=localScanMs;this.localScanAt=-Infinity;this.localScanResult=null;
     this.sliceMs=sliceMs;this.continueDelay=continueDelay;this.maxCandidates=maxCandidates;this.maxCandidatesPerSlice=maxCandidatesPerSlice;
-    this.maxPassMs=maxPassMs;this.maxMapEntries=maxMapEntries;this.fullRemaining=new Map();this.fullJournal=null;this.fullMissing=0;this.passSeen=new Set();this.passFailures=new Set();this.readFailures=new Map();this.delegatedCandidates=new Map();
+    this.maxPassMs=maxPassMs;this.maxMapEntries=maxMapEntries;this.retryBaseMs=retryBaseMs;this.maxAutoRetries=maxAutoRetries;
+    this.fullRemaining=new Map();this.fullJournal=null;this.fullMissing=0;this.lastMissing=0;this.passSeen=new Set();this.passFailures=new Set();this.readFailures=new Map();this.delegatedCandidates=new Map();this.retryQueue=new Map();this.retryTimer=null;
     this.liveMaxConversations=liveMaxConversations;this.liveMaxRows=liveMaxRows;this.liveMaxBytes=liveMaxBytes;this.liveMaxGroups=liveMaxGroups;this.liveMaxRecoveryGuards=liveMaxRecoveryGuards;this.liveMaxRecoveries=liveMaxRecoveries;this.liveRetryMs=liveRetryMs;this.livePollMs=livePollMs;
     this.liveRecoveryPollMs=liveRecoveryPollMs;this.liveBackgroundPollMs=liveBackgroundPollMs;this.liveBackgroundRetryMs=liveBackgroundRetryMs;
     this.liveStates=new Map();this.liveOrphans=new Set();this.liveRecoveries=new Map();this.liveRows=0;this.liveBytes=0;this.liveGroups=0;this.liveScope=null;this.liveEpoch=null;this.liveUnknownOverflow=false;this.liveMarkedError=false;
@@ -573,36 +576,89 @@ export class DesktopUsage{
     const state=this.liveStates.get(scope+':'+String(id).toLowerCase());
     if(state?.needsDisk&&state.backgroundRequested&&state.epoch===epoch&&this.liveRecoveryCurrent(state)){state.backgroundCommitted=true;this.scheduleLive(state,0);}
   }
-  sync(forceFull=false,models=[]){
+  clearRetry(clearQueue=true){clearTimeout(this.retryTimer);this.retryTimer=null;if(clearQueue)this.retryQueue.clear();}
+  scheduleRetry(){
+    this.clearRetry(false);
+    if(this.disposed||!this.owns()||this.pending||this.continuation||!this.retryQueue.size)return;
+    let earliest=Infinity;
+    for(const item of this.retryQueue.values())if(item.failures<this.maxAutoRetries&&item.retryAt<earliest)earliest=item.retryAt;
+    if(!Number.isFinite(earliest))return;
+    const delay=Math.max(this.continueDelay,Math.min(30*60000,earliest-this.now()));
+    this.retryTimer=setTimeout(()=>{this.retryTimer=null;void this.sync(false,[],{retryOnly:true});},delay);this.retryTimer.unref?.();
+  }
+  sync(forceFull=false,models=[],{retryOnly=false}={}){
     if(forceFull)void this.pricing?.fetchCloud?.(models,true);
     if(this.disposed||!this.owns())return Promise.resolve();
     if(forceFull)this.forceQueued=true;
     if(this.pending)return this.pending;
-    if(!this.continuation){this.passSeen.clear();this.passFailures.clear();}
-    clearTimeout(this.continuation);this.continuation=null;
+    if(!retryOnly&&!this.continuation){this.passSeen.clear();this.passFailures.clear();this.retryQueue.clear();}
+    clearTimeout(this.continuation);this.continuation=null;this.clearRetry(false);
     this.syncing=true;this.status='syncing';
     this.pending=(async()=>{
-      let result;
+      let result,runRetry=retryOnly;
       do{
         const force=this.forceQueued;this.forceQueued=false;
-        result=await this.runSync(force);
+        result=runRetry&&!force?await this.runRetry():await this.runSync(force);
+        runRetry=false;
       }while(this.forceQueued&&!this.disposed&&this.owns());
       if(!result?.current())return;
       this.lastSync=this.now();this.missingConversations=result.missing;
       this.confirmedMissingConversations=result.confirmed;this.retryingConversations=result.retrying;
       this.status=result.more?'syncing':result.missing||result.partial?'partial':'ready';
       if(result.more){this.continuation=setTimeout(()=>void this.sync(),this.continueDelay);this.continuation.unref?.();}
-    })().catch(()=>{this.status='offline';this.lastSync=this.now();}).finally(()=>{this.syncing=false;this.pending=null;});return this.pending;
+    })().catch(()=>{this.status='offline';this.lastSync=this.now();}).finally(()=>{this.syncing=false;this.pending=null;this.scheduleRetry();});return this.pending;
+  }
+  async importCandidate(c,{scope,journal,current,forced,onChild}){
+    const key=hash(c.id),s=c.listed,mark=JSON.stringify([s?.stepCount,s?.modifiedAt,s?.status,s?.lastUserInputStepIndex]);
+    const signature=hash('delegation-v1:'+c.id+':'+(c.signature||'')+mark),old=journal[key];
+    const unchanged=old?.signature===signature;
+    try{
+      const completed=this.store.sessions?.get(c.id),revision=JSON.stringify([s?.stepCount??null,s?.modifiedAt??s?.lastModifiedTime??null,s?.status??null,s?.lastUserInputStepIndex??null]);
+      if(s&&completed?.backgroundUsageComplete===true&&completed.backgroundRevision===revision){
+        const stable=!c.readSignature||await c.readSignature()===c.signature;if(!current())return {aborted:true};if(!stable)throw Error('History changed during import');
+        const children=(completed.data?.delegatedConversations||[]).filter(child=>conversationId(child)&&child!==c.id);
+        for(const child of children)onChild(child);
+        this.fingerprints.set(c.id,mark);this.capMap(this.fingerprints);this.passFailures.delete(c.id);this.readFailures.delete(c.id);this.retryQueue.delete(c.id);
+        if(this.host){journal[key]={signature,state:'complete',failures:0,retryAt:0,hasDelegates:children.length>0};return {dirty:true};}
+        return {dirty:false};
+      }
+      // An independently discovered ID has no summary. An empty summary
+      // intentionally reads steps until EOF; the shared reader still enforces
+      // pagination, revision checks, memory budgets and a wall-time deadline.
+      const summary=s?{stepCount:s.stepCount,lastModifiedTime:s.modifiedAt,status:s.status,lastUserInputStepIndex:s.lastUserInputStepIndex}:{};
+      const raw=await this.store.client.trajectory(c.id,{summary,force:forced,isCurrent:current});
+      if(!current())return {aborted:true};
+      if(!raw?.trajectory||!Array.isArray(raw.trajectory.steps)||!Array.isArray(raw.trajectory.generatorMetadata))throw Error('Incomplete historical statistics');
+      if(!s&&!raw.trajectory.steps.length&&!raw.trajectory.generatorMetadata.length)throw Error('History not yet readable');
+      const children=this.rememberDelegates(scope,c.id,raw);
+      for(const id of children)onChild(id);
+      const stable=!c.readSignature||await c.readSignature()===c.signature;
+      if(!current())return {aborted:true};
+      if(!stable)throw Error('History changed during import');
+      await this.ingest(scope,c.id,raw);if(!current())return {aborted:true};
+      this.fingerprints.set(c.id,mark);this.capMap(this.fingerprints);
+      this.passFailures.delete(c.id);this.readFailures.delete(c.id);this.retryQueue.delete(c.id);
+      if(this.host){journal[key]={signature,state:'complete',failures:0,retryAt:0,hasDelegates:children.length>0};return {dirty:true};}
+      return {dirty:false};
+    }catch{
+      if(!current())return {aborted:true};this.passFailures.add(c.id);
+      const remembered=this.readFailures.get(c.id),failures=Math.max(unchanged?old?.failures||0:0,remembered?.signature===signature?remembered.failures:0)+1;
+      this.readFailures.set(c.id,{signature,failures});this.capMap(this.readFailures);this.capMap(this.passFailures);
+      const retryAt=this.now()+Math.min(30*60000,this.retryBaseMs*2**Math.min(failures-1,6));
+      if(failures<this.maxAutoRetries){this.retryQueue.set(c.id,{candidate:c,failures,retryAt});this.capMap(this.retryQueue);}else this.retryQueue.delete(c.id);
+      if(this.host){journal[key]={signature,state:'retry',failures,retryAt};return {dirty:true};}
+      return {dirty:false};
+    }
   }
   async runSync(forceFull){
     const scope=this.store.identity,epoch=this.store.epoch;
     const current=()=>{
       const active=!this.disposed&&this.owns()&&scope===this.store.identity&&epoch===this.store.epoch;
-      if(!active&&this.scope===scope&&this.scopeEpoch===epoch){this.fullRemaining.clear();this.fullJournal=null;}
+      if(!active&&this.scope===scope&&this.scopeEpoch===epoch){this.fullRemaining.clear();this.fullJournal=null;this.clearRetry();}
       return active;
     };
     if(!scope)return null;
-    if(this.scope!==scope||this.scopeEpoch!==epoch){this.scope=scope;this.scopeEpoch=epoch;this.fingerprints.clear();this.fullRemaining.clear();this.fullJournal=null;this.fullMissing=0;this.passSeen.clear();this.passFailures.clear();this.readFailures.clear();this.localScanResult=null;this.localScanAt=-Infinity;}
+    if(this.scope!==scope||this.scopeEpoch!==epoch){this.scope=scope;this.scopeEpoch=epoch;this.fingerprints.clear();this.fullRemaining.clear();this.fullJournal=null;this.fullMissing=0;this.lastMissing=0;this.passSeen.clear();this.passFailures.clear();this.readFailures.clear();this.clearRetry();this.localScanResult=null;this.localScanAt=-Infinity;}
     let missing=0,candidates,completePass=false;
     if(!forceFull&&this.fullRemaining.size){
       // A full import owns a fixed, bounded queue. Rediscovery between slices
@@ -628,7 +684,7 @@ export class DesktopUsage{
       if(this.delegatedScope===scope&&this.delegatedEpoch===epoch)for(const [id,c]of this.delegatedCandidates)if(!candidates.has(id)){
         if(candidates.size>=this.maxMapEntries){missing++;break;}candidates.set(id,c);
       }
-      if(forceFull||this.sliceMs===0){this.fullRemaining=new Map(candidates);this.fullMissing=missing;this.passSeen.clear();this.passFailures.clear();completePass=true;}
+      if(forceFull||this.sliceMs===0){this.fullRemaining=new Map(candidates);this.fullMissing=missing;this.passSeen.clear();this.passFailures.clear();this.retryQueue.clear();completePass=true;}
     }
     const reused=!forceFull&&completePass&&this.fullJournal;
     let journal=reused?this.fullJournal:this.host?await this.ledger.backfillState(scope,this.host,{preferred:[...candidates.keys()].map(hash)}):{};
@@ -654,7 +710,11 @@ export class DesktopUsage{
       const unchanged=old?.signature===signature;
       const forced=this.fullRemaining.has(c.id);
       if(!forced&&this.passSeen.has(c.id))continue;
-      if(!forced&&unchanged&&old?.state==='retry'&&old.retryAt>this.now()){this.passFailures.add(c.id);continue;}
+      if(!forced&&unchanged&&old?.state==='retry'&&old.retryAt>this.now()){
+        this.passFailures.add(c.id);
+        if((old.failures||0)<this.maxAutoRetries){this.retryQueue.set(c.id,{candidate:c,failures:old.failures||1,retryAt:old.retryAt});this.capMap(this.retryQueue);}
+        continue;
+      }
       const cached=s&&this.fingerprints.get(c.id)===mark&&!/RUNNING/.test(s.status||'');
       // A persisted checkpoint already verified both disk and host revision.
       // Restarting the collector alone must not force all settled chats to load.
@@ -664,49 +724,16 @@ export class DesktopUsage{
       processed++;
       this.passSeen.add(c.id);this.capMap(this.passSeen);
       this.fullRemaining.delete(c.id);
-      try{
-        const completed=this.store.sessions?.get(c.id),revision=JSON.stringify([s?.stepCount??null,s?.modifiedAt??s?.lastModifiedTime??null,s?.status??null,s?.lastUserInputStepIndex??null]);
-        if(s&&completed?.backgroundUsageComplete===true&&completed.backgroundRevision===revision){
-          const stable=!c.readSignature||await c.readSignature()===c.signature;if(!current())return {current};if(!stable)throw Error('History changed during import');
-          const children=(completed.data?.delegatedConversations||[]).filter(child=>conversationId(child)&&child!==c.id);
-          for(const child of children)if(!candidates.has(child)&&!this.passSeen.has(child)){
-            if(candidates.size>=this.maxMapEntries||completePass&&this.passSeen.size+this.fullRemaining.size>=this.maxMapEntries){missing++;break;}
-            candidates.set(child,{id:child});if(completePass)this.fullRemaining.set(child,{id:child});
-          }
-          this.fingerprints.set(c.id,mark);this.capMap(this.fingerprints);this.passFailures.delete(c.id);this.readFailures.delete(c.id);
-          if(this.host){journal[key]={signature,state:'complete',failures:0,retryAt:0,hasDelegates:children.length>0};dirty=true;}
-          await yieldToLiveRequests();continue;
-        }
-        // An independently discovered ID has no summary. An empty summary
-        // intentionally reads steps until EOF; the shared reader still enforces
-        // pagination, revision checks, memory budgets and a wall-time deadline.
-        const summary=s?{stepCount:s.stepCount,lastModifiedTime:s.modifiedAt,status:s.status,lastUserInputStepIndex:s.lastUserInputStepIndex}:{};
-        const raw=await this.store.client.trajectory(c.id,{summary,force:forced,isCurrent:current});
-        if(!current())return {current};
-        if(!raw?.trajectory||!Array.isArray(raw.trajectory.steps)||!Array.isArray(raw.trajectory.generatorMetadata))throw Error('Incomplete historical statistics');
-        if(!s&&!raw.trajectory.steps.length&&!raw.trajectory.generatorMetadata.length)throw Error('History not yet readable');
-        const children=this.rememberDelegates(scope,c.id,raw);
-        for(const id of children)if(!candidates.has(id)&&!this.passSeen.has(id)){
+      const outcome=await this.importCandidate(c,{scope,journal,current,forced,onChild:id=>{
+        if(!candidates.has(id)&&!this.passSeen.has(id)){
           // Match the existing local-history discovery ceiling and keep an
           // iterative map walk, so nested/shared/cyclic delegation cannot recurse.
-          if(candidates.size>=this.maxMapEntries||completePass&&this.passSeen.size+this.fullRemaining.size>=this.maxMapEntries){missing++;break;}
+          if(candidates.size>=this.maxMapEntries||completePass&&this.passSeen.size+this.fullRemaining.size>=this.maxMapEntries){missing++;return;}
           candidates.set(id,{id});if(completePass)this.fullRemaining.set(id,{id});
         }
-        const stable=!c.readSignature||await c.readSignature()===c.signature;
-        if(!current())return {current};
-        if(!stable)throw Error('History changed during import');
-        await this.ingest(scope,c.id,raw);if(!current())return {current};
-        this.fingerprints.set(c.id,mark);this.capMap(this.fingerprints);
-        this.passFailures.delete(c.id);
-        this.readFailures.delete(c.id);
-        if(this.host){journal[key]={signature,state:'complete',failures:0,retryAt:0,hasDelegates:children.length>0};dirty=true;}
-      }catch{
-        if(!current())return {current};this.passFailures.add(c.id);
-        const remembered=this.readFailures.get(c.id),failures=Math.max(unchanged?old?.failures||0:0,remembered?.signature===signature?remembered.failures:0)+1;
-        this.readFailures.set(c.id,{signature,failures});this.capMap(this.readFailures);this.capMap(this.passFailures);
-        if(this.host){
-          journal[key]={signature,state:'retry',failures,retryAt:this.now()+Math.min(30*60000,30000*2**Math.min(failures-1,6))};dirty=true;}
-      }
+      }});
+      if(outcome.aborted)return {current};
+      if(outcome.dirty)dirty=true;
       await yieldToLiveRequests();
     }
     // Usage records remain atomic per conversation. A crash only revalidates
@@ -717,13 +744,54 @@ export class DesktopUsage{
       if(!current())return {current};if(saved)journal=saved;if(completePass)this.fullJournal=journal;
     }
     if(completePass){this.fullMissing=missing;if(this.fullRemaining.size>0)more=true;else this.fullJournal=null;}
+    this.lastMissing=missing;
     const confirmed=[...this.passFailures].filter(id=>(journal[hash(id)]?.failures||this.readFailures.get(id)?.failures||0)>=2).length;
     return {current,missing:missing+this.passFailures.size,confirmed,retrying:missing+this.passFailures.size-confirmed,more,partial};
+  }
+  async runRetry(){
+    const scope=this.store.identity,epoch=this.store.epoch;
+    const current=()=>{
+      const active=!this.disposed&&this.owns()&&scope===this.store.identity&&epoch===this.store.epoch;
+      if(!active&&this.scope===scope&&this.scopeEpoch===epoch){this.fullRemaining.clear();this.fullJournal=null;this.clearRetry();}
+      return active;
+    };
+    if(!scope||this.scope!==scope||this.scopeEpoch!==epoch)return null;
+    const due=[...this.retryQueue.values()].filter(item=>item.retryAt<=this.now()&&item.failures<this.maxAutoRetries).sort((a,b)=>a.retryAt-b.retryAt);
+    let journal=due.length&&this.host?await this.ledger.backfillState(scope,this.host,{preferred:due.map(item=>hash(item.candidate.id))}):{};
+    if(!current())return {current};
+    const started=this.now();let processed=0,dirty=false;const touched=[];
+    for(const item of due){
+      if(!current())return {current};
+      if(processed&&(processed>=this.maxCandidatesPerSlice||this.now()-started>=this.maxPassMs||this.now()-started>=this.sliceMs))break;
+      let c=item.candidate;
+      if(c.readSignature){
+        const freshSig=await c.readSignature();if(!current())return {current};
+        if(freshSig===null&&!c.listed){this.retryQueue.delete(c.id);this.passFailures.delete(c.id);this.readFailures.delete(c.id);continue;}
+        c={...c,signature:freshSig};
+      }
+      processed++;touched.push(c.id);
+      const outcome=await this.importCandidate(c,{scope,journal,current,forced:false,onChild:id=>{
+        if(!this.passSeen.has(id)&&!this.retryQueue.has(id)&&this.retryQueue.size<this.maxMapEntries){
+          this.retryQueue.set(id,{candidate:{id},failures:0,retryAt:this.now()});
+        }
+      }});
+      if(outcome.aborted)return {current};
+      if(outcome.dirty)dirty=true;
+      await yieldToLiveRequests();
+    }
+    if(dirty){
+      const preferred=[...new Set([...touched,...this.retryQueue.keys()])].map(hash);
+      await this.ledger.saveBackfillState(scope,this.host,journal,{preferred,isCurrent:current});
+      if(!current())return {current};
+    }
+    const confirmed=[...this.passFailures].filter(id=>(journal[hash(id)]?.failures||this.readFailures.get(id)?.failures||0)>=2).length;
+    const totalMissing=this.lastMissing+this.passFailures.size;
+    return {current,missing:totalMissing,confirmed,retrying:totalMissing-confirmed,more:false,partial:totalMissing>0};
   }
   async snapshot({sync=true}={}){
     this.refreshLiveScope();
     if(!this.store.identity)return null;
-    if(this.scope!==this.store.identity||this.scopeEpoch!==this.store.epoch){this.lastSync=0;this.status='waiting';this.missingConversations=0;this.confirmedMissingConversations=0;this.retryingConversations=0;if(this.pending)this.forceQueued=true;}
+    if(this.scope!==this.store.identity||this.scopeEpoch!==this.store.epoch){this.lastSync=0;this.status='waiting';this.missingConversations=0;this.confirmedMissingConversations=0;this.retryingConversations=0;this.lastMissing=0;this.clearRetry();if(this.pending)this.forceQueued=true;}
     if(sync&&this.now()-this.lastSync>60000&&!this.continuation)void this.sync();
     const scope=this.store.identity,epoch=this.store.epoch,current=()=>!this.disposed&&this.owns()&&scope===this.store.identity&&epoch===this.store.epoch;
     const value=await this.ledger.summary(scope,Date.now(),{isCurrent:current});if(!current())return null;
@@ -731,5 +799,5 @@ export class DesktopUsage{
     const syncing=this.syncing||!!this.continuation||!!this.ledger.diskSummaryPending||!!this.ledger.diskWrites||value?.summaryStale===true;
     return {...value,syncing,status:syncing?'syncing':this.status,missingConversations:this.missingConversations,confirmedMissingConversations:this.confirmedMissingConversations,retryingConversations:this.retryingConversations,persistenceError:this.store.usagePersistenceError===true||this.ledger.diskSummaryError===true,pricing:this.pricing?.snapshot?.(value?.models)??null};
   }
-  dispose(){this.disposed=true;this.forceQueued=false;clearTimeout(this.continuation);this.continuation=null;clearTimeout(this.liveRecoveryTimer);this.liveRecoveryTimer=null;this.refreshLiveScope();this.fullRemaining.clear();this.fullJournal=null;this.pricing?.dispose?.();}
+  dispose(){this.disposed=true;this.forceQueued=false;clearTimeout(this.continuation);this.continuation=null;this.clearRetry();clearTimeout(this.liveRecoveryTimer);this.liveRecoveryTimer=null;this.refreshLiveScope();this.fullRemaining.clear();this.fullJournal=null;this.pricing?.dispose?.();}
 }
