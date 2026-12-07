@@ -188,11 +188,34 @@ def uninstall():
     print('Antigrative Dashboard removed. Backups and diagnostic logs are retained for recovery.')
     print('Fully quit and reopen Antigravity to unload the UI adapter.')
 
+def find_shadowing_plugins(plugins_root=None, target_name='antigravity-pulse', canonical=None):
+    plugins_root = Path(plugins_root) if plugins_root is not None else PLUGIN.parent
+    canonical = Path(canonical) if canonical is not None else PLUGIN
+    if not plugins_root.is_dir():
+        return []
+    shadows = []
+    for entry in sorted(plugins_root.iterdir(), key=lambda p: p.name):
+        if entry.name == canonical.name or not entry.is_dir():
+            continue
+        manifest = entry / 'plugin.json'
+        if not manifest.is_file():
+            continue
+        try:
+            if json_read(manifest).get('name') == target_name:
+                shadows.append(str(entry))
+        except (OSError, ValueError):
+            continue
+    return shadows
+
 def status():
     installed = (PLUGIN / 'plugin.json').is_file()
     enabled = installed and json_read(CONFIG).get('plugins', {}).get('antigravity-pulse', {}).get('enabled', True)
+    installed_version = json_read(PLUGIN / 'plugin.json').get('version') if installed else None
+    symlink_target = str(PLUGIN.resolve()) if PLUGIN.is_symlink() else None
     health_file = HOME / '.gemini' / 'antigravity' / 'sidecar_data' / 'antigravity-pulse' / 'panel' / 'data' / 'integration-state.json'
-    print(json.dumps({'installed': installed, 'enabled': bool(enabled), 'pluginDirectory': str(PLUGIN),
+    print(json.dumps({'installed': installed, 'enabled': bool(enabled), 'installedVersion': installed_version,
+                      'pluginDirectory': str(PLUGIN), 'symlinkTarget': symlink_target,
+                      'shadowingPlugins': find_shadowing_plugins(),
                       'integrationMode': json_read(SETTINGS).get('mode', 'legacy'),
                       'inlineIntegration': json_read(health_file, None),
                       'cdpBootstrap': cdp_module().inspect_cdp_status(home=HOME),

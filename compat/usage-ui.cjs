@@ -1016,6 +1016,9 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     if(value.partialRequests)alerts.push(w(`${value.partialRequests} 条历史记录字段不完整，用量可能不精确`,`${value.partialRequests} historical records were incomplete; usage may be incomplete`));
     if(value.persistenceError)alerts.push(w('用量暂时无法写入本地账本','Usage cannot be written to the local ledger'));
     $('alert').hidden=!alerts.length;text('alert',alerts.join(' · '));
+    const reasonLabels={'disk-changed':w('文件写入变动','file changed during read'),'timeout':w('接口超时','request timeout'),'budget':w('超过统计预算','budget exceeded'),'not-readable':w('暂不可读','not yet readable'),'incomplete-data':w('数据分页异常','incomplete data'),'rpc-error':w('本地接口错误','local RPC error'),'ledger-io':w('账本读写异常','ledger I/O error'),'unknown':w('未知原因','unknown error')};
+    const reasonEntries=value.failureReasons&&typeof value.failureReasons==='object'?Object.entries(value.failureReasons).filter(([,n])=>n>0):[];
+    $('alert').title=alerts.length&&reasonEntries.length?reasonEntries.map(([k,n])=>`${reasonLabels[k]||k}: ${n}`).join(' · '):'';
     // Incomplete historical rows are expected and already counted from their
     // known fields. They are only relevant while inspecting numbers, so keep
     // them out of the overview instead of showing a permanent warning.

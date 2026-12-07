@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
-import {UsageLedger,DesktopUsage,UNIFIED_SCOPE} from '../usage.mjs';
+import {UsageLedger,DesktopUsage,UNIFIED_SCOPE,classifySyncFailure} from '../usage.mjs';
 import {TrajectoryReader} from '../trajectory-reader.mjs';
 import {discoverLocalConversations} from '../local-conversations.mjs';
 const account='a'.repeat(64),otherAccount='b'.repeat(64);
@@ -230,4 +230,38 @@ test('bounded targeted retry resolves transient failures without full-library re
  assert.equal(persistentReads,3);
  assert.equal(usage2.confirmedMissingConversations,1);assert.equal(usage2.retryingConversations,0);
  usage2.dispose();
+});
+
+test('classifySyncFailure maps errors to closed whitelist and snapshot surfaces sanitized failureReasons',async t=>{
+ assert.equal(classifySyncFailure(Error('History changed during import')),'disk-changed');
+ assert.equal(classifySyncFailure(Error('Antigravity 本地接口超时')),'timeout');
+ assert.equal(classifySyncFailure(Object.assign(Error('limit'),{collection:{code:'budget-exceeded',kind:'projected-json'}})),'budget');
+ assert.equal(classifySyncFailure(Error('History not yet readable')),'not-readable');
+ assert.equal(classifySyncFailure(Error('Incomplete historical statistics')),'incomplete-data');
+ assert.equal(classifySyncFailure(Object.assign(Error('HTTP 503'),{status:503})),'rpc-error');
+ assert.equal(classifySyncFailure(Object.assign(Error('disk'),{code:'ENOSPC'})),'ledger-io');
+ assert.equal(classifySyncFailure(Error('unexpected private path /Users/test')),'unknown');
+
+ const {ledger}=await setup(t);
+ let fail=true;
+ const store={
+  identity:account,epoch:1,
+  listConversations:async()=>[{id,status:'CASCADE_RUN_STATUS_IDLE',modifiedAt:'2026-10-15T00:00:00Z',stepCount:2}],
+  client:{trajectory:async()=>{if(fail)throw Error('Antigravity 本地接口超时');return raw(1);}}
+ };
+ const usage=tracker(t,store,ledger,{discoverLocal:async()=>({conversations:[],errors:0})});
+ await usage.sync();
+ let snap=await usage.snapshot();
+ assert.deepEqual(snap.failureReasons,{timeout:1});
+ const saved=await ledger.backfillState(account,'app');
+ assert.equal(saved[key(id)].reason,'timeout');
+
+ // Unknown or non-whitelisted reasons in checkpoint are stripped on read.
+ await ledger.saveBackfillState(account,'app',{[key(id)]:{signature:'c'.repeat(64),state:'retry',failures:1,retryAt:1000,reason:'secret-leak'}});
+ assert.equal((await ledger.backfillState(account,'app'))[key(id)].reason,undefined);
+
+ fail=false;
+ await usage.sync(true);
+ snap=await usage.snapshot();
+ assert.deepEqual(snap.failureReasons,{});
 });

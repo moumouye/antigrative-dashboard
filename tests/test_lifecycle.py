@@ -157,4 +157,15 @@ class LifecycleTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'Checksum mismatch'):
                     installer.download_and_extract(Path(target_dir), '0.8.19')
 
+    def test_find_shadowing_plugins_detects_duplicate_manifest_names(self):
+        plugins = self.home / '.gemini' / 'config' / 'plugins'
+        canonical = plugins / 'antigravity-pulse'
+        shadow = plugins / 'antigravity-pulse.bak'
+        other = plugins / 'other-plugin'
+        for d, name in ((canonical, 'antigravity-pulse'), (shadow, 'antigravity-pulse'), (other, 'other-plugin')):
+            d.mkdir(parents=True, exist_ok=True)
+            manager.atomic_json(d / 'plugin.json', {'name': name, 'version': '0.8.19'})
+        (plugins / 'not-a-dir.txt').write_text('ignore', encoding='utf-8')
+        self.assertEqual(manager.find_shadowing_plugins(plugins, 'antigravity-pulse', canonical), [str(shadow)])
+
 if __name__ == '__main__': unittest.main()

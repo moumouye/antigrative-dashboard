@@ -70,13 +70,14 @@ $$\mathcal{D} = \left\{ c \;\middle|\; c \in \text{invokeSubagent.conversationId
 | **单文件读取上限** | $\le 8\text{ MiB}$ (`BACKFILL_BYTES`) | 游标按 64KB 分块读取，超出立即抛出 `USAGE_READ_BUDGET` 阻断 |
 | **内存 Checkpoint 缓存** | $\le 4096$ 条目 (`BACKFILL_ENTRIES`) | LRU 淘汰机制，优先保留 `retry` 状态与活跃事务，settled 条目超限淘汰 |
 | **日历日切分时区** | `Asia/Shanghai` (UTC+8) | 统一使用 `dateKey(time, 'Asia/Shanghai')` 切分，严禁使用本地宿主时区漂移 |
-| **汇率离线离散表** | 纯静态存储于 `pricing.mjs` | 离线计算，严禁在渲染和统计主链路上发起实时网络汇率请求 |
+| **定价与汇率表** | 内置静态兜底表 + 24h 节流异步同步 (`pricing.mjs`) | 渲染与统计主链路纯本地离线计算；可选的 24h 后台公开价格/汇率同步设 6 秒超时、1 MiB 缓存上限与键值校验，零用户数据外传 |
 
 ### 4.1 历史回溯与字段完整性判定规范
 
 * **Protobuf 3 零输出省略归一化**：当 `outputTokens`、`responseOutputTokens` 与 `thinkingOutputTokens` 均未返回（`undefined`），且关联的 `PLANNER_RESPONSE` 步骤存在但未产出任何正文响应或工具调用（空输出/中断轮次）时，`output` 归一化为 `0`（不计入 `partialRequests`）；若步骤已产出响应或工具调用、无关联步骤、或字段值本身非法，则严格记为 `output: null` 并计入 `partialRequests`。
 * **本地会话指纹与空 WAL 归一化**：`discoverLocalConversations` 对 `.db-wal` 文件取样时，将 `0` 字节空 WAL（SQLite WAL 模式只读打开的常见副作用）归一化为无 WAL（`null`）；仅当 `.db-wal` 存在非空写入帧（`size > 0`）或主库/`brain` 元数据变化时才判定为签名变更。
 * **有界定向退避重试**：历史回溯遇到瞬时失败时，依据 `retryBaseMs`（默认 30s）指数退避并在 `retryAt` 到期后通过独立 `retryTimer` 仅对失败队列执行定向重试（上限 `maxAutoRetries = 4` 次），不触发全库重扫；超过上限的持久失败保持 `confirmedMissingConversations` 告警直至手动刷新或源文件变更。
+* **脱敏故障原因分类 (`failureReasons`)**：`classifySyncFailure()` 将回溯异常映射为闭合白名单枚举（`disk-changed`、`timeout`、`budget`、`not-readable`、`incomplete-data`、`rpc-error`、`ledger-io`、`unknown`），`boundedCheckpoints` 仅在 `state === 'retry'` 条目上保留白名单枚举值并剥离其余未知字段，`snapshot().failureReasons` 对外暴露计数摘要用于界面悬浮诊断，绝不落盘原始错误堆栈或路径。
 
 ---
 

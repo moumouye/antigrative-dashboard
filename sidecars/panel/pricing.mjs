@@ -1,11 +1,24 @@
 // Real-time model pricing and exchange rate service with single-file cache and 24h sync throttle.
-import { readFile, writeFile, mkdir, rename, unlink } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rename, unlink, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { platformPaths } from '../../compat/platform.mjs';
 
 // Sync interval: 24 hours (rates and model prices are stable)
 export const SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const MAX_CACHE_BYTES = 1024 * 1024;
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const validRate = value => Number.isFinite(value) && value > 0 && value < 1000;
+const validPrice = value => Number.isFinite(value) && value >= 0 && value < 1;
+const safeModelKey = key => typeof key === 'string' && key.length > 0 && key.length <= 120 && !UNSAFE_KEYS.has(key);
+function sanitizePricingEntry(entry) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+  const prompt = Number(entry.prompt), completion = Number(entry.completion);
+  const cacheRead = entry.cacheRead === undefined ? 0 : Number(entry.cacheRead);
+  const cacheWrite = entry.cacheWrite === undefined ? 0 : Number(entry.cacheWrite);
+  if (!validPrice(prompt) || !validPrice(completion) || !validPrice(cacheRead) || !validPrice(cacheWrite)) return null;
+  return { prompt, completion, cacheRead, cacheWrite };
+}
 
 export const BUILTIN_EXCHANGE_RATE = 6.705;
 
@@ -127,37 +140,51 @@ export class PricingService {
     this.lastSyncedAt = null;
     this.exchangeRateUpdatedAt = null;
     this.syncing = false;
+    this.disposed = false;
+    this.activeController = null;
   }
 
   async init(activeModels = []) {
     await this.loadCache();
     // Background check: only triggers network fetch if 24h passed
-    void this.fetchCloud(activeModels, false);
+    if (!this.disposed) void this.fetchCloud(activeModels, false);
   }
 
   async loadCache() {
     try {
+      const info = await stat(this.file);
+      if (!info.isFile() || info.size > MAX_CACHE_BYTES) return;
       const text = await readFile(this.file, 'utf8');
       const data = JSON.parse(text);
-      if (data && typeof data === 'object') {
-        if (Number(data.lastExchangeRate) > 0) {
-          this.exchangeRate = Number(data.lastExchangeRate);
-          this.exchangeRateUpdatedAt = data.exchangeRateUpdatedAt || null;
+      if (data && typeof data === 'object' && !Array.isArray(data)) {
+        const rate = Number(data.lastExchangeRate);
+        if (validRate(rate)) {
+          this.exchangeRate = rate;
+          this.exchangeRateUpdatedAt = typeof data.exchangeRateUpdatedAt === 'string' ? data.exchangeRateUpdatedAt : null;
         }
-        if (data.models && typeof data.models === 'object' && Object.keys(data.models).length > 0) {
-          this.models = { ...BUILTIN_MODELS, ...data.models };
+        if (data.models && typeof data.models === 'object' && !Array.isArray(data.models)) {
+          const sanitized = {};
+          for (const [k, v] of Object.entries(data.models)) {
+            if (!safeModelKey(k)) continue;
+            const entry = sanitizePricingEntry(v);
+            if (entry) sanitized[k] = entry;
+          }
+          if (Object.keys(sanitized).length > 0) {
+            this.models = { ...BUILTIN_MODELS, ...sanitized };
+          }
         }
-        if (data.lastSyncedAt) this.lastSyncedAt = data.lastSyncedAt;
+        if (typeof data.lastSyncedAt === 'string') this.lastSyncedAt = data.lastSyncedAt;
       }
     } catch {
-      // Safe fallback to defaults if file is missing
+      // Safe fallback to defaults if file is missing or unreadable
     }
   }
 
   async saveCache() {
+    if (this.disposed) return;
+    const temp = this.file + '.' + randomUUID() + '.tmp';
     try {
       await mkdir(this.directory, { recursive: true });
-      const temp = this.file + '.' + randomUUID() + '.tmp';
       // Only keep a single atomic file with the latest exchange rate and user's model pricing
       const payload = {
         lastExchangeRate: this.exchangeRate,
@@ -165,14 +192,17 @@ export class PricingService {
         lastSyncedAt: this.lastSyncedAt,
         models: this.models
       };
-      await writeFile(temp, JSON.stringify(payload, null, 2), 'utf8');
-      await rename(temp, this.file);
+      await writeFile(temp, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
+      if (!this.disposed) await rename(temp, this.file);
     } catch {
       // Fail silently without disrupting runtime
+    } finally {
+      await unlink(temp).catch(() => {});
     }
   }
 
   async fetchCloud(activeModels = [], force = false) {
+    if (this.disposed) return;
     const now = Date.now();
     const lastSyncTime = this.lastSyncedAt ? Date.parse(this.lastSyncedAt) : 0;
 
@@ -183,29 +213,31 @@ export class PricingService {
 
     if (this.syncing) return;
     this.syncing = true;
+    const controller = new AbortController();
+    this.activeController = controller;
+    const timeout = setTimeout(() => controller.abort(), 6000);
+    timeout.unref?.();
 
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 6000);
-
       const erPromise = fetch('https://open.er-api.com/v6/latest/USD', {
         signal: controller.signal,
-        headers: { 'User-Agent': 'AntigrativeDashboard/0.8.7' }
+        headers: { 'User-Agent': 'AntigrativeDashboard/0.8.22' }
       }).then(r => r.ok ? r.json() : null).catch(() => null);
 
       const orPromise = fetch('https://openrouter.ai/api/v1/models', {
         signal: controller.signal,
-        headers: { 'User-Agent': 'AntigrativeDashboard/0.8.7' }
+        headers: { 'User-Agent': 'AntigrativeDashboard/0.8.22' }
       }).then(r => r.ok ? r.json() : null).catch(() => null);
 
       const [erData, orData] = await Promise.all([erPromise, orPromise]);
-      clearTimeout(timeout);
+      if (this.disposed) return;
 
       let updated = false;
 
-      // Update exchange rate: only keep the single newest value
-      if (erData?.result === 'success' && Number(erData.rates?.CNY) > 0) {
-        this.exchangeRate = Number(erData.rates.CNY);
+      // Update exchange rate: only keep the single newest valid value
+      const remoteRate = Number(erData?.rates?.CNY);
+      if (erData?.result === 'success' && validRate(remoteRate)) {
+        this.exchangeRate = remoteRate;
         this.exchangeRateUpdatedAt = new Date().toISOString();
         updated = true;
       }
@@ -215,14 +247,15 @@ export class PricingService {
       if (Array.isArray(orData?.data)) {
         const fullCloudCatalog = {};
         for (const m of orData.data) {
-          if (!m?.id || !m.pricing) continue;
+          if (!safeModelKey(m?.id) || !m.pricing) continue;
           const p = m.pricing;
-          fullCloudCatalog[m.id] = {
-            prompt: Number(p.prompt) || 0,
-            completion: Number(p.completion) || 0,
-            cacheRead: Number(p.input_cache_read) || 0,
-            cacheWrite: Number(p.input_cache_write) || 0
-          };
+          const entry = sanitizePricingEntry({
+            prompt: p.prompt,
+            completion: p.completion,
+            cacheRead: p.input_cache_read ?? 0,
+            cacheWrite: p.input_cache_write ?? 0
+          });
+          if (entry) fullCloudCatalog[m.id] = entry;
         }
 
         // Only target models that the user actually uses in their ledger
@@ -232,10 +265,10 @@ export class PricingService {
         const extracted = {};
 
         for (const target of targets) {
+          if (!safeModelKey(target)) continue;
           const matched = resolveModelPricing(target, fullCloudCatalog);
-          if (matched) {
-            extracted[target] = matched;
-          }
+          const valid = sanitizePricingEntry(matched);
+          if (valid) extracted[target] = valid;
         }
 
         if (Object.keys(extracted).length > 0) {
@@ -245,14 +278,22 @@ export class PricingService {
         }
       }
 
-      if (updated) {
+      if (updated && !this.disposed) {
         await this.saveCache();
       }
     } catch {
       // Offline: keep existing models and last successful exchange rate intact
     } finally {
+      clearTimeout(timeout);
+      if (this.activeController === controller) this.activeController = null;
       this.syncing = false;
     }
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.activeController?.abort();
+    this.activeController = null;
   }
 
   snapshot(activeModels = []) {

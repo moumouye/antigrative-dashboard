@@ -28,6 +28,18 @@ const projectedBytes=row=>Buffer.byteLength(JSON.stringify(row))+128;
 const LIVE_UNGUARDED=Symbol('unguarded'),LIVE_RECOVERY=Symbol('recovery');
 const guardActive=guard=>{try{return guard()===true;}catch{return false;}};
 const BACKFILL_BYTES=8*1024*1024,BACKFILL_ENTRIES=4096;
+export const SYNC_FAILURE_REASONS=new Set(['disk-changed','timeout','budget','not-readable','incomplete-data','rpc-error','ledger-io','unknown']);
+export function classifySyncFailure(error){
+  const msg=String(error?.message||error||'');
+  if(collectionFailure(error)||/budget|上限/i.test(msg))return 'budget';
+  if(/changed during import/i.test(msg))return 'disk-changed';
+  if(/超时|timeout|abort/i.test(msg)||error?.code==='ETIMEDOUT')return 'timeout';
+  if(/not yet readable|没有可用统计|分页暂不可用/i.test(msg))return 'not-readable';
+  if(/Incomplete historical|分页|无法解析|格式无效/i.test(msg))return 'incomplete-data';
+  if(/Usage ledger|Invalid usage ledger|write queue|read budget|Linked usage/i.test(msg)||['EACCES','EPERM','ENOSPC','ENOENT','EIO'].includes(error?.code))return 'ledger-io';
+  if(Number.isInteger(error?.status)||['ECONNREFUSED','ECONNRESET','EPIPE','ENOTCONN'].includes(error?.code)||/接口|重新连接/i.test(msg))return 'rpc-error';
+  return 'unknown';
+}
 function checkpointState(entries={},partial=false,recovery=null){
   Object.defineProperties(entries,{checkpointPartial:{value:partial,enumerable:false},checkpointRecovery:{value:recovery,enumerable:false}});return entries;
 }
@@ -35,7 +47,7 @@ function boundedCheckpoints(entries,preferred=[],reportTruncation=false){
   const relevant=new Set(preferred),valid=[];let rejected=0;
   for(const [id,e]of Object.entries(entries)){
     if(!HASH.test(id)||!e||!HASH.test(e.signature)||!['complete','retry'].includes(e.state)||!Number.isSafeInteger(e.failures)||e.failures<0||!Number.isSafeInteger(e.retryAt)||e.retryAt<0){rejected++;continue;}
-    valid.push([id,{signature:e.signature,state:e.state,failures:e.failures,retryAt:e.retryAt,...(e.hasDelegates===true?{hasDelegates:true}:{})}]);
+    valid.push([id,{signature:e.signature,state:e.state,failures:e.failures,retryAt:e.retryAt,...(e.hasDelegates===true?{hasDelegates:true}:{}),...(e.state==='retry'&&SYNC_FAILURE_REASONS.has(e.reason)?{reason:e.reason}:{})}]);
   }
   // Preserve retries and the active pass before unrelated settled checkpoints.
   // Checkpoints are an optimization; eviction never deletes usage records.
@@ -362,7 +374,7 @@ export class DesktopUsage{
     this.customDiscover=Boolean(discoverLocal);this.localScanMs=localScanMs;this.localScanAt=-Infinity;this.localScanResult=null;
     this.sliceMs=sliceMs;this.continueDelay=continueDelay;this.maxCandidates=maxCandidates;this.maxCandidatesPerSlice=maxCandidatesPerSlice;
     this.maxPassMs=maxPassMs;this.maxMapEntries=maxMapEntries;this.retryBaseMs=retryBaseMs;this.maxAutoRetries=maxAutoRetries;
-    this.fullRemaining=new Map();this.fullJournal=null;this.fullMissing=0;this.lastMissing=0;this.passSeen=new Set();this.passFailures=new Set();this.readFailures=new Map();this.delegatedCandidates=new Map();this.retryQueue=new Map();this.retryTimer=null;
+    this.fullRemaining=new Map();this.fullJournal=null;this.fullMissing=0;this.lastMissing=0;this.passSeen=new Set();this.passFailures=new Set();this.readFailures=new Map();this.delegatedCandidates=new Map();this.retryQueue=new Map();this.retryTimer=null;this.failureReasons={};
     this.liveMaxConversations=liveMaxConversations;this.liveMaxRows=liveMaxRows;this.liveMaxBytes=liveMaxBytes;this.liveMaxGroups=liveMaxGroups;this.liveMaxRecoveryGuards=liveMaxRecoveryGuards;this.liveMaxRecoveries=liveMaxRecoveries;this.liveRetryMs=liveRetryMs;this.livePollMs=livePollMs;
     this.liveRecoveryPollMs=liveRecoveryPollMs;this.liveBackgroundPollMs=liveBackgroundPollMs;this.liveBackgroundRetryMs=liveBackgroundRetryMs;
     this.liveStates=new Map();this.liveOrphans=new Set();this.liveRecoveries=new Map();this.liveRows=0;this.liveBytes=0;this.liveGroups=0;this.liveScope=null;this.liveEpoch=null;this.liveUnknownOverflow=false;this.liveMarkedError=false;
@@ -604,6 +616,7 @@ export class DesktopUsage{
       if(!result?.current())return;
       this.lastSync=this.now();this.missingConversations=result.missing;
       this.confirmedMissingConversations=result.confirmed;this.retryingConversations=result.retrying;
+      this.failureReasons=result.reasons||{};
       this.status=result.more?'syncing':result.missing||result.partial?'partial':'ready';
       if(result.more){this.continuation=setTimeout(()=>void this.sync(),this.continueDelay);this.continuation.unref?.();}
     })().catch(()=>{this.status='offline';this.lastSync=this.now();}).finally(()=>{this.syncing=false;this.pending=null;this.scheduleRetry();});return this.pending;
@@ -640,15 +653,25 @@ export class DesktopUsage{
       this.passFailures.delete(c.id);this.readFailures.delete(c.id);this.retryQueue.delete(c.id);
       if(this.host){journal[key]={signature,state:'complete',failures:0,retryAt:0,hasDelegates:children.length>0};return {dirty:true};}
       return {dirty:false};
-    }catch{
+    }catch(error){
       if(!current())return {aborted:true};this.passFailures.add(c.id);
       const remembered=this.readFailures.get(c.id),failures=Math.max(unchanged?old?.failures||0:0,remembered?.signature===signature?remembered.failures:0)+1;
-      this.readFailures.set(c.id,{signature,failures});this.capMap(this.readFailures);this.capMap(this.passFailures);
+      const reason=classifySyncFailure(error);
+      this.readFailures.set(c.id,{signature,failures,reason});this.capMap(this.readFailures);this.capMap(this.passFailures);
       const retryAt=this.now()+Math.min(30*60000,this.retryBaseMs*2**Math.min(failures-1,6));
       if(failures<this.maxAutoRetries){this.retryQueue.set(c.id,{candidate:c,failures,retryAt});this.capMap(this.retryQueue);}else this.retryQueue.delete(c.id);
-      if(this.host){journal[key]={signature,state:'retry',failures,retryAt};return {dirty:true};}
+      if(this.host){journal[key]={signature,state:'retry',failures,retryAt,reason};return {dirty:true};}
       return {dirty:false};
     }
+  }
+  failureReasonSummary(journal={}){
+    const summary={};
+    for(const id of this.passFailures){
+      const raw=this.readFailures.get(id)?.reason||journal[hash(id)]?.reason;
+      const reason=SYNC_FAILURE_REASONS.has(raw)?raw:'unknown';
+      summary[reason]=(summary[reason]||0)+1;
+    }
+    return summary;
   }
   async runSync(forceFull){
     const scope=this.store.identity,epoch=this.store.epoch;
@@ -658,7 +681,7 @@ export class DesktopUsage{
       return active;
     };
     if(!scope)return null;
-    if(this.scope!==scope||this.scopeEpoch!==epoch){this.scope=scope;this.scopeEpoch=epoch;this.fingerprints.clear();this.fullRemaining.clear();this.fullJournal=null;this.fullMissing=0;this.lastMissing=0;this.passSeen.clear();this.passFailures.clear();this.readFailures.clear();this.clearRetry();this.localScanResult=null;this.localScanAt=-Infinity;}
+    if(this.scope!==scope||this.scopeEpoch!==epoch){this.scope=scope;this.scopeEpoch=epoch;this.fingerprints.clear();this.fullRemaining.clear();this.fullJournal=null;this.fullMissing=0;this.lastMissing=0;this.passSeen.clear();this.passFailures.clear();this.readFailures.clear();this.failureReasons={};this.clearRetry();this.localScanResult=null;this.localScanAt=-Infinity;}
     let missing=0,candidates,completePass=false;
     if(!forceFull&&this.fullRemaining.size){
       // A full import owns a fixed, bounded queue. Rediscovery between slices
@@ -746,7 +769,7 @@ export class DesktopUsage{
     if(completePass){this.fullMissing=missing;if(this.fullRemaining.size>0)more=true;else this.fullJournal=null;}
     this.lastMissing=missing;
     const confirmed=[...this.passFailures].filter(id=>(journal[hash(id)]?.failures||this.readFailures.get(id)?.failures||0)>=2).length;
-    return {current,missing:missing+this.passFailures.size,confirmed,retrying:missing+this.passFailures.size-confirmed,more,partial};
+    return {current,missing:missing+this.passFailures.size,confirmed,retrying:missing+this.passFailures.size-confirmed,more,partial,reasons:this.failureReasonSummary(journal)};
   }
   async runRetry(){
     const scope=this.store.identity,epoch=this.store.epoch;
@@ -786,18 +809,18 @@ export class DesktopUsage{
     }
     const confirmed=[...this.passFailures].filter(id=>(journal[hash(id)]?.failures||this.readFailures.get(id)?.failures||0)>=2).length;
     const totalMissing=this.lastMissing+this.passFailures.size;
-    return {current,missing:totalMissing,confirmed,retrying:totalMissing-confirmed,more:false,partial:totalMissing>0};
+    return {current,missing:totalMissing,confirmed,retrying:totalMissing-confirmed,more:false,partial:totalMissing>0,reasons:this.failureReasonSummary(journal)};
   }
   async snapshot({sync=true}={}){
     this.refreshLiveScope();
     if(!this.store.identity)return null;
-    if(this.scope!==this.store.identity||this.scopeEpoch!==this.store.epoch){this.lastSync=0;this.status='waiting';this.missingConversations=0;this.confirmedMissingConversations=0;this.retryingConversations=0;this.lastMissing=0;this.clearRetry();if(this.pending)this.forceQueued=true;}
+    if(this.scope!==this.store.identity||this.scopeEpoch!==this.store.epoch){this.lastSync=0;this.status='waiting';this.missingConversations=0;this.confirmedMissingConversations=0;this.retryingConversations=0;this.lastMissing=0;this.failureReasons={};this.clearRetry();if(this.pending)this.forceQueued=true;}
     if(sync&&this.now()-this.lastSync>60000&&!this.continuation)void this.sync();
     const scope=this.store.identity,epoch=this.store.epoch,current=()=>!this.disposed&&this.owns()&&scope===this.store.identity&&epoch===this.store.epoch;
     const value=await this.ledger.summary(scope,Date.now(),{isCurrent:current});if(!current())return null;
     if(value?.models?.length)void this.pricing?.fetchCloud?.(value.models,false);
     const syncing=this.syncing||!!this.continuation||!!this.ledger.diskSummaryPending||!!this.ledger.diskWrites||value?.summaryStale===true;
-    return {...value,syncing,status:syncing?'syncing':this.status,missingConversations:this.missingConversations,confirmedMissingConversations:this.confirmedMissingConversations,retryingConversations:this.retryingConversations,persistenceError:this.store.usagePersistenceError===true||this.ledger.diskSummaryError===true,pricing:this.pricing?.snapshot?.(value?.models)??null};
+    return {...value,syncing,status:syncing?'syncing':this.status,missingConversations:this.missingConversations,confirmedMissingConversations:this.confirmedMissingConversations,retryingConversations:this.retryingConversations,failureReasons:this.failureReasons,persistenceError:this.store.usagePersistenceError===true||this.ledger.diskSummaryError===true,pricing:this.pricing?.snapshot?.(value?.models)??null};
   }
   dispose(){this.disposed=true;this.forceQueued=false;clearTimeout(this.continuation);this.continuation=null;this.clearRetry();clearTimeout(this.liveRecoveryTimer);this.liveRecoveryTimer=null;this.refreshLiveScope();this.fullRemaining.clear();this.fullJournal=null;this.pricing?.dispose?.();}
 }

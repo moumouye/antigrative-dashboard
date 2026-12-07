@@ -98,3 +98,45 @@ test('PricingService strictly restores lastExchangeRate from cache when offline'
   assert.equal(snapshot.exchangeRateUpdatedAt, '2026-10-14T08:00:00.000Z');
   assert.ok(snapshot.models['custom/ultra-gemini-4']);
 });
+
+test('PricingService rejects oversized, invalid, or prototype-polluting caches and aborts on dispose', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'ag-pricing-guard-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  // 1. Oversized cache (> 1 MiB) is ignored safely
+  await writeFile(join(dir, 'pricing-cache.json'), JSON.stringify({ lastExchangeRate: 9.5, padding: 'x'.repeat(1024 * 1024 + 64) }), 'utf8');
+  const oversized = new PricingService(dir);
+  await oversized.loadCache();
+  assert.equal(oversized.exchangeRate, BUILTIN_EXCHANGE_RATE);
+
+  // 2. Invalid rate, negative/NaN prices, and unsafe keys are filtered out
+  const malicious = JSON.stringify({
+    lastExchangeRate: -5,
+    models: {
+      '__proto__': { prompt: 0.001, completion: 0.002 },
+      'constructor': { prompt: 0.001, completion: 0.002 },
+      'bad/negative': { prompt: -0.001, completion: 0.002 },
+      'bad/huge': { prompt: 2, completion: 0.002 },
+      'good/model': { prompt: 0.000001, completion: 0.000002 }
+    }
+  });
+  await writeFile(join(dir, 'pricing-cache.json'), malicious, 'utf8');
+  const sanitized = new PricingService(dir);
+  await sanitized.loadCache();
+  assert.equal(sanitized.exchangeRate, BUILTIN_EXCHANGE_RATE);
+  assert.equal(Object.hasOwn(sanitized.models, 'bad/negative'), false);
+  assert.equal(Object.hasOwn(sanitized.models, 'bad/huge'), false);
+  assert.equal(Object.hasOwn(sanitized.models, 'good/model'), true);
+
+  // 3. dispose() aborts in-flight fetchCloud() without hanging
+  const origFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = origFetch; });
+  globalThis.fetch = (_url, { signal }) => new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })));
+  });
+  const svc = new PricingService(dir);
+  const pending = svc.fetchCloud(['google/gemini-3.8-flash'], true);
+  svc.dispose();
+  await pending;
+  assert.equal(svc.syncing, false);
+});
