@@ -13,7 +13,7 @@ flowchart LR
     Host["Antigravity 宿主<br/>(API 事件 / 会话流)"]
     Sidecar["本地守护进程<br/>(sidecars/panel/main.mjs)"]
     Worker["异步落盘 Worker<br/>(usage-disk-worker.mjs)"]
-    Disk[("本地磁盘 JSONL 账本<br/>~/.gemini/.../usage/")]
+    Disk[("本地统一账本 usage-v1/<br/>(.json & .sqlite)")]
     Webview["渲染面板 (Shadow DOM)<br/>(compat/usage-ui.cjs)"]
 
     Host -->|IPC 消息通知| Sidecar

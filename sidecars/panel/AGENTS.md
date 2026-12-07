@@ -6,17 +6,15 @@
 
 ## 1. 模块职责与边界 (Module Scope)
 
-* **核心职责**：通过 Loopback IPC 桥接宿主请求、聚合会话级与设备级 Token 消耗、维护本地 SQLite 账本、离线测算 API 成本；
-* **所属范围**：`sidecars/panel/main.mjs`, `sidecars/panel/usage.mjs`, `sidecars/panel/pricing.mjs`, `sidecars/panel/usage-disk-worker.mjs`, `sidecars/panel/store.mjs`, `sidecars/panel/metrics.mjs`。
+* **核心职责**：通过 Loopback IPC 桥接宿主请求、聚合会话级与设备级 Token 消耗、维护本地 `usage-v1` 账本（`.json` / `.sqlite`）并测算 API 成本；
+* **所属范围**：`sidecars/panel/main.mjs`, `sidecars/panel/usage.mjs`, `sidecars/panel/local-conversations.mjs`, `sidecars/panel/pricing.mjs`, `sidecars/panel/context.mjs`, `sidecars/panel/usage-disk-worker.mjs`, `sidecars/panel/store.mjs`, `sidecars/panel/metrics.mjs`。
 
 ---
 
 ## 2. 模块不可逾越的物理红线 (Non-negotiable Invariants)
 
-1. **绝对本地回环隔离**：所有 HTTP / WebSocket 服务必须严格绑定 `127.0.0.1`，严禁监听 `0.0.0.0`，严禁暴露公网端口；
-2. **零隐私外发与正文隔离**：仅读取和统计数值型元数据（Token 计数、时长、状态、模型名），严禁收集、存储或上传用户 Prompt、对话正文或认证密钥；
-3. **离线静态计费**：价格表内置于 `pricing.mjs`，成本估算纯本地完成，严禁发起外部汇率或价格网络请求；
-4. **内存与资源有界预算**：守护进程常驻内存严格控制在 4MB 预算以内；面对超长会话流式写入，必须交由 `usage-disk-worker.mjs` 在后台异步完成，严禁阻塞前台 UI 轮询。
+通用架构红线（Loopback 隔离、零隐私外发、计费策略）以 [`docs/boundaries.md`](../../docs/boundaries.md) 为唯一出处；本模块特有资源预算如下：
+* **有界实时写队列与轨迹投影预算**：实时写队列上限 `4 MiB`（`liveMaxBytes`），单会话轨迹投影上限 `8 MiB`；超限长会话必须交由 `usage-disk-worker.mjs` 在后台异步写入 SQLite，严禁阻塞前台 UI 轮询。
 
 ---
 

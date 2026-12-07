@@ -77,7 +77,7 @@ flowchart TD
 
     subgraph SidecarLayer ["本地服务与数据层 (Sidecar & Local Engine)"]
         Sidecar["sidecars/panel/main.mjs<br/>本地守护服务 (Loopback 桥接)"]
-        Pricing["sidecars/panel/pricing.mjs<br/>静态价格表与离线计费引擎"]
+        Pricing["sidecars/panel/pricing.mjs<br/>内置计费表与24h异步价格同步"]
         Ledger["sidecars/panel/usage.mjs<br/>设备级统一用量账本"]
         Worker["sidecars/panel/usage-disk-worker.mjs<br/>异步磁盘归档 Worker"]
         Store["sidecars/panel/store.mjs<br/>指标与会话元数据存储"]
@@ -91,10 +91,25 @@ flowchart TD
     end
 
     subgraph Storage ["物理磁盘存储 (Local Disk)"]
-        DiskLedger["~/.gemini/antigravity/usage/<br/>统一账本物理落盘 (.jsonl)"]
+        DiskLedger["sidecar_data/.../data/usage-v1/&lt;UNIFIED_SCOPE&gt;/<br/>原子 .json 与超长会话 .sqlite 账本"]
         Worker --> DiskLedger
     end
 ```
+
+---
+
+## 运行态速查表 (Runtime Quick Map)
+
+* **核心运行目录（详见 `compat/platform.mjs` `platformPaths()`）**：
+  * 插件挂载点：`~/.gemini/config/plugins/antigravity-pulse`（开发态可软链至本仓库）
+  * 统一账本目录：`<data>/usage-v1/<UNIFIED_SCOPE>/`（`<hash>.json`、`<hash>.sqlite`、`backfill-v1.json`）
+  * 运行态锚点文件：`<data>/active-sidecar.json`、`<data>/integration-state.json`、`<data>/pricing-cache.json`、`<profile>/DevToolsActivePort`
+* **实时采集调用链**：
+  `compat/inline-widget.cjs` → `window.agPulseHost.getMetrics` → `compat/runtime-ui.mjs` → `sidecars/panel/main.mjs` → `MetricsStore` / `DesktopUsage` → `TrajectoryReader` → `LanguageServerService` (`127.0.0.1`)
+* **常用诊断与热重载命令**：
+  * 安装与遮蔽检测：`python3 manage.py status`
+  * 重启 sidecar 并重载前端：`node tools/reload-live-ui.mjs --restart-sidecar`
+  * 全量本地门禁：`node tools/local-gate.mjs`
 
 ---
 
@@ -114,8 +129,8 @@ flowchart TD
 | 文档路径 | 核心业务领域 | 查阅契机与强绑定代码 |
 | :--- | :--- | :--- |
 | [`docs/TPS.md`](docs/TPS.md) | 流式输出速率算法、Median/MAD 去噪、TTFT 剥离准则 | 改动 `sidecars/panel/metrics.mjs` 时必读并同步 |
-| [`docs/USAGE.md`](docs/USAGE.md) | Token 会计口径、子代理树状聚合与 Cache 命中率 | 改动 `sidecars/panel/usage.mjs` 时必读并同步 |
-| [`docs/CONTEXT_LIMITS.md`](docs/CONTEXT_LIMITS.md) | Gemini 模型容量窗口、输入预算与压缩预警模型 | 改动 `sidecars/panel/pricing.mjs` 时必读并同步 |
+| [`docs/USAGE.md`](docs/USAGE.md) | Token 会计口径、子代理树状聚合与计费汇率 | 改动 `sidecars/panel/usage.mjs` / `local-conversations.mjs` / `pricing.mjs` 时必读并同步 |
+| [`docs/CONTEXT_LIMITS.md`](docs/CONTEXT_LIMITS.md) | Gemini 模型容量窗口、输入预算与压缩预警模型 | 改动 `sidecars/panel/context.mjs` 时必读并同步 |
 | [`docs/LONG_CONVERSATIONS.md`](docs/LONG_CONVERSATIONS.md) | 超长会话流式分块协议、8MB 内存上限、SQLite 持久化 | 改动 `sidecars/panel/usage-disk-worker.mjs` 时必读并同步 |
 | [`docs/CLI.md`](docs/CLI.md) | CLI 状态行管道协议、Argon 额度解析与 ANSI 终端输出 | 改动 `cli/*.mjs` 时必读并同步 |
 | [`docs/ROBUSTNESS.md`](docs/ROBUSTNESS.md) | 跨平台容灾、网络重试与进程自愈状态机 | 调整网络超时、重连逻辑与服务生命周期时 |

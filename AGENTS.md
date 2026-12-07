@@ -22,8 +22,10 @@
 | 变更源码路径 | 核心业务领域 | 必须同步更新的规范文档 | 核心关注点 |
 | :--- | :--- | :--- | :--- |
 | `sidecars/panel/metrics.mjs` | 生成速率与耗时模型 | [`docs/TPS.md`](docs/TPS.md) | Median / MAD 过滤算法、全量输出吞吐口径与 TTFT 剥离准则 |
-| `sidecars/panel/usage.mjs` | Token 账本与子代理核算 | [`docs/USAGE.md`](docs/USAGE.md) | 设备级账本聚合、多层子代理扣除、Cache 命中率公式 |
-| `sidecars/panel/pricing.mjs` | 离线计费与模型窗口 | [`docs/CONTEXT_LIMITS.md`](docs/CONTEXT_LIMITS.md) | Gemini 模型容量、输入预算与压缩预警阈值 |
+| `sidecars/panel/usage.mjs` | Token 账本与回溯调度 | [`docs/USAGE.md`](docs/USAGE.md) | 设备级账本聚合、子代理扣除、Proto3 归零、定向重试与故障归因 |
+| `sidecars/panel/local-conversations.mjs` | 本地会话指纹发现 | [`docs/USAGE.md`](docs/USAGE.md) | 空 `-wal` 归一化与并发写入稳定性校验 |
+| `sidecars/panel/pricing.mjs` | 计费表与汇率同步 | [`docs/USAGE.md`](docs/USAGE.md) | 静态兜底定价、24h 节流同步与缓存边界校验 |
+| `sidecars/panel/context.mjs` | 模型上下文窗口模型 | [`docs/CONTEXT_LIMITS.md`](docs/CONTEXT_LIMITS.md) | Gemini 模型容量、输入预算与压缩预警阈值 |
 | `sidecars/panel/usage-disk-worker.mjs` | 超长轨迹持久化 | [`docs/LONG_CONVERSATIONS.md`](docs/LONG_CONVERSATIONS.md) | 8MB 内存上限、SQLite 异步切片读写协议 |
 | `sidecars/panel/updater.mjs` | 应用更新与容灾 | [`docs/UPDATES.md`](docs/UPDATES.md) | Windows NTFS Junction 兼容、事务锁与原子更新机制 |
 | `cli/*.mjs` | 终端轻量展示 | [`docs/CLI.md`](docs/CLI.md) | 管道协议输入格式、Argon 额度解析与 ANSI 自适应宽度 |

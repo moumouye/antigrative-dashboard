@@ -24,7 +24,7 @@
 * **零运行时构建黑盒**：严禁在运行路径中引入任何即时编译（JIT/Babel/TS 转译）步骤，保持源码直读与透明调试。
 
 ### ④ 持久化安全与幂等归档红线 (Storage Safety & Idempotent Migration)
-* **设备级统一账本**：用量数据按设备全局作用域唯一落盘于 `~/.gemini/antigravity/usage/`；
+* **设备级统一账本**：用量数据按设备全局作用域唯一落盘于 `platformPaths().data + '/usage-v1/<UNIFIED_SCOPE>/'`（原子 `.json` 与超长会话 `.sqlite`）；
 * **历史数据零删除原则**：在对旧版多账户分散目录执行收敛迁移时，严禁使用物理删除（`rm -rf`）；必须将旧目录原子移动至 `.merged-<uuid>/` 备份归档目录，确保极端故障下数据可恢复。
 
 ---
@@ -37,7 +37,7 @@
 | **运行时注入层** | `compat/runtime-ui.mjs`, `compat/inline-widget.cjs` | Node.js ESM / CJS (宿主渲染环境) | **准**：向宿主注入 Shadow DOM 挂载点、分发全局事件、提供页面加载入口。<br/>**严禁**：直接修改宿主原生 DOM 树根节点、阻塞主线程渲染。 |
 | **用量看板视图** | `compat/usage-ui.cjs`, `compat/usage-view.mjs` | 原生 DOM API / CJS 模块源码文本 | **准**：渲染 24 小时日内图表、Token 筛选、费用计算、多语言呈现。<br/>**严禁**：直接进行磁盘 I/O 操作；数据必须统一从 Sidecar 获取。 |
 | **本地服务进程** | `sidecars/panel/main.mjs`, `sidecars/panel/usage.mjs` | Node.js ESM 原生进程 | **准**：监听 Loopback IPC、聚合统计账本、管理会话历史、调度后台写入。<br/>**严禁**：跨主机网络通信、明文记录敏感 Prompt。 |
-| **异步落盘 Worker** | `sidecars/panel/usage-disk-worker.mjs` | Node.js Worker 线程 / 子进程 | **准**：批量缓冲、单向追加写入 JSONL 账本文件。<br/>**严禁**：与 UI 线程产生同步阻塞式调用。 |
+| **异步落盘 Worker** | `sidecars/panel/usage-disk-worker.mjs` | Node.js Worker 线程 / 子进程 | **准**：异步合并超长会话 SQLite 账本与跨会话聚合统计。<br/>**严禁**：与 UI 线程产生同步阻塞式调用。 |
 | **IDE 适配层** | `ide/main.mjs`, `ide/surface.cjs` | VS Code Extension API | **准**：为 VS Code/IDE 宿主注入相同规范的用量视图工厂。<br/>**严禁**：绕过 `usage-view.mjs` 解析器直接硬编码私有文件路径。 |
 | **治理与门禁工具** | `tools/local-gate.mjs`, `tools/check-*.mjs` | Node.js ESM 原生 (系统 Chrome CDP) | **准**：零依赖运行自动化门禁、执行物理不变量断言。<br/>**严禁**：为门禁引入笨重的外部无头测试驱动（如安装整个 Playwright 运行时作为硬性前提）。 |
 

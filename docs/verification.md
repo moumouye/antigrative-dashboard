@@ -46,7 +46,7 @@ node tools/local-gate.mjs
 
 ### ② 时序稳态与抗回弹 (Temporal Stability & Anti-Rebound)
 * **设备级统一账本稳态**：多账号物理路径统一解析至同一设备级目录，避免因账号切换导致用量重算或数据归零；
-* **异步 Worker 写入稳态**：账本采用异步单向追加写入（JSONL），UI 线程不产生锁等待或重入颠簸。
+* **异步 Worker 写入稳态**：普通会话采用临时文件原子替换（`.json`），超长会话交由后台 Worker 合并写入（`.sqlite`），UI 线程不产生锁等待或重入颠簸。
 
 ### ③ 容灾与破坏性韧性 (Chaos & Disruption Resilience)
 * **视图加载收口**：视图加载唯一由 `usage-view.mjs` 解析收口至 `usage-ui.cjs`，所有端侧（App / IDE / CDP 测试）统一引用单一真理源；
@@ -61,6 +61,10 @@ node tools/local-gate.mjs
 | `AP-001` (多注入管线未收口) | 所有视图消费者必须通过 `usage-view.mjs` 解析路径，支持缺失降级 | `check-usage-ui-cdp.mjs` 与路径解析测试 |
 | `AP-002` (发布流水线强耦合附件) | `--text-only` 模式下允许资产列表为空，不抛出 KeyError 异常 | `tools/publish-release.py` 纯文本发布逻辑 |
 | `AP-003` (远程地址单点瘫痪) | 安装脚本支持 Release 资产与分支源码归档（`main.zip`）双级容灾下载 | `install.py` 下载重试与容灾回退逻辑 |
+| `AP-004` (0 字节 WAL 并发误判) | 0 字节 `.db-wal` 归一化为 `null`，非空 `.db-wal` 仍严格拦截 | `sidecars/panel/tests/usage-backfill.test.mjs` |
+| `AP-005` (Proto3 零输出省略误报) | 仅空输出 `PLANNER_RESPONSE` 轮次归零 `outputTokens` 并自愈旧行，真实缺失仍告警 | `sidecars/panel/tests/usage.test.mjs` |
+| `AP-006` (同名插件备份目录遮蔽) | `manage.py status` 扫描冲突 `plugin.json` 并上报 `shadowingPlugins` | `tests/test_lifecycle.py` |
+| 活体锁文档一致性 | `AGENTS.md` 活体锁表与 `ARCHITECTURE.md` 链接均指向真实文件且无过期账本路径 | `sidecars/panel/tests/governance-locks.test.mjs` |
 
 ---
 

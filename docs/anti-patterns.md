@@ -11,6 +11,9 @@
 | **AP-001** | **多注入管线分散寻址** | 注入路径硬编码分散于各端，导致不同运行态（桌面 App、IDE、测试套件）寻址不一致 | 统一通过 `compat/usage-view.mjs` 解析器收口全端寻址路径，提供单点裁决与安全回退 |
 | **AP-002** | **发布流程强耦合二进制附件** | 发布流水线强绑定 `.zip` 附件，导致纯文本更新或轻量通知发布时流程异常阻断 | 发布工具（`tools/publish-release.py`）确立 `--text-only` 契约，解耦版本状态广播与实体归档检查 |
 | **AP-003** | **安装链路硬编码单一外部节点** | 外部网络节点不可用或资源不存在时，安装引导器直接报错中断 | 统一收敛至本仓库权威主源，并实施双级容灾：Release 归档优先，缺省时自动平滑回退至主干源码归档 |
+| **AP-004** | **将 0 字节 `-wal` 误判为并发写入** | SQLite WAL 模式只读打开产生 0 字节 `.db-wal`，导致大历史会话回溯永久校验失败 | `discoverLocalConversations` 将 `size === 0n` 的 `.db-wal` 归一化为 `null`，仅非空写入帧触发重读 |
+| **AP-005** | **忽略 Proto3 零值省略导致永久告警** | 报错/中断的无输出轮次省略 `outputTokens`，被误判为 `null` 并永久显示字段不完整 | `usageRecords()` 仅在关联 `PLANNER_RESPONSE` 确认无正文与工具调用时归零，其余缺失保持 `partial` |
+| **AP-006** | **插件目录保留同名备份造成遮蔽** | `~/.gemini/config/plugins/` 下残留 `.bak` 目录与软链接声明同名插件，静默劫持运行时 | 禁止在插件根目录保留同名备份；`manage.py status` 自动检测并上报 `shadowingPlugins` |
 
 ---
 
@@ -38,3 +41,21 @@
 * **规范架构标准**：
   1. 所有网络寻址统一收敛至本仓库主源；
   2. 安装引导器提供双级容灾机制：优先拉取 Release 打包资产；若该版本无物理附件，自动平滑回退至主干源码包，确保安装流程的高可用性。
+
+---
+
+### AP-004：将 0 字节 `-wal` 误判为并发写入
+* **反模式特征**：把 `.db-wal` 文件是否存在或元信息变化直接等同于数据库发生写入，未区分 `0` 字节空 WAL 与真实写入帧。
+* **规范架构标准**：`discoverLocalConversations` 在计算 `-wal` 指纹时将 `size === 0n` 视为无 WAL（`null`）；仅当 `-wal` 非空（`size > 0n`）或主库变更时才判定为并发修改。
+
+---
+
+### AP-005：忽略 Proto3 零值省略导致永久告警
+* **反模式特征**：无条件把缺失的 `outputTokens` 标为 `output: null`，导致 Protobuf 3 序列化省略零值的空输出报错轮次在账本中永久告警。
+* **规范架构标准**：`usageRecords()` 结合关联 `PLANNER_RESPONSE` 步骤判定，仅在确认无正文响应、无工具调用且无子输出计数字段时归一化为 `output: 0`，其余缺失严格保持 `output: null` 与 `partial: true`。
+
+---
+
+### AP-006：插件目录保留同名备份造成遮蔽
+* **反模式特征**：在 `~/.gemini/config/plugins/` 下直接保留 `.bak` 旧版实体目录（其 `plugin.json` 仍声明 `"name": "antigravity-pulse"`），导致宿主按名称注册时静默加载旧代码。
+* **规范架构标准**：旧备份必须移出插件扫描根目录；`manage.py status` 通过 `find_shadowing_plugins()` 扫描同名冲突并在 `shadowingPlugins` 中显式报告。
