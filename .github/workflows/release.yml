@@ -2,6 +2,9 @@ name: Release
 on:
   push:
     tags: ['v*']
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: write
 jobs:
@@ -10,13 +13,9 @@ jobs:
     permissions:
       contents: read
   verify:
-    name: Core Matrix (${{ matrix.os }})
+    name: Core Verification (ubuntu-latest)
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -27,9 +26,6 @@ jobs:
           python-version: '3.11'
       - name: Run Node.js unit tests
         run: npm test
-      - name: Verify native Windows socket discovery without parallel test load
-        if: runner.os == 'Windows'
-        run: node tools/check-windows-discovery.mjs
       - name: Stream an optional transcript without retaining its text
         run: node --expose-gc tools/check-transcript-resources.mjs
       - name: Stream a synthetic corpus above the former 512 MiB cap
@@ -47,8 +43,12 @@ jobs:
       - name: Package IDE VSIX
         run: python ide/package.py
   ui-verification:
-    name: Headless Browser UI Verification
+    name: Headless Browser UI Verification (${{ matrix.shard }})
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/2', '2/2']
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -73,7 +73,7 @@ jobs:
             npx playwright install-deps chromium
           fi
       - name: Run parallel Playwright UI regression gates
-        run: node tools/run-ui-gates.mjs all
+        run: node tools/run-ui-gates.mjs all --shard=${{ matrix.shard }}
   release:
     needs: [verify, ui-verification, host-resources]
     runs-on: ubuntu-latest

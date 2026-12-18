@@ -6,13 +6,16 @@ import {tmpdir} from 'node:os';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 import {RuntimeUi,makeRendererSource} from '../compat/runtime-ui.mjs';
+import {usageViewPath,usageViewExpression} from '../compat/usage-view.mjs';
 import {trajectoryMetrics} from '../sidecars/panel/metrics.mjs';
 const repo=join(dirname(fileURLToPath(import.meta.url)),'..');
-const sources=await Promise.all(['i18n.cjs','inline-widget.cjs','theme.cjs','usage-ui.cjs'].map(f=>readFile(join(repo,'compat',f),'utf8')));
+const sources=await Promise.all(['i18n.cjs','inline-widget.cjs','theme.cjs'].map(f=>readFile(join(repo,'compat',f),'utf8')));
+const usageSource=await readFile(usageViewPath(),'utf8');
 const extract=s=>s.slice(s.indexOf('module.exports = ')+17).trim().replace(/;$/,'');
 const composer=`<div class="rounded-composer"><div role="combobox" aria-label="Message input" contenteditable="true" class="editor"></div><div class="actions"><div class="left"><button aria-label="Add context">+</button><button data-testid="model-selector-trigger">Gemini</button></div><div class="right"><button aria-label="Send message">→</button></div></div></div>`;
 const html=`<!doctype html><meta charset="utf-8"><style>body{background:#181a1f;color:#eee;font:14px sans-serif}.rounded-composer{margin:200px auto;width:900px;padding:12px;background:#27292f}.editor{height:70px}.actions,.left,.right{display:flex;align-items:center;gap:6px}.left{flex:1;min-width:0}button{color:inherit;background:none;border:0;height:28px}</style><body><script>setTimeout(()=>document.body.insertAdjacentHTML('beforeend',${JSON.stringify(composer)}),400);</script>`;
-const server=createServer((req,res)=>{res.setHeader('Content-Type','text/html;charset=utf-8');res.end(html);});
+let onLoading=null;
+const server=createServer((req,res)=>{if((req.url||'').startsWith('/loading')){onLoading?.();onLoading=null;}res.setHeader('Content-Type','text/html;charset=utf-8');res.end(html);});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const profile=await mkdtemp(join(tmpdir(),'ag-cold-start-'));
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE?pathToFileURL(process.env.PLAYWRIGHT_MODULE).href:'playwright');
@@ -23,13 +26,15 @@ try{
  const base=`http://127.0.0.1:${server.address().port}`;
  await page.goto(base+'/c/11111111-1111-1111-1111-111111111111',{waitUntil:'domcontentloaded'});
  const prefs={language:'en',languageGuideDismissed:true,revision:1};
- ui=new RuntimeUi({profile,interval:100,source:makeRendererSource(sources[0],sources[1],sources[2],null,0,`window.__agPulseUsageFactory=(${extract(sources[3])});`),
+ ui=new RuntimeUi({profile,interval:100,source:makeRendererSource(sources[0],sources[1],sources[2],null,0,`window.__agPulseUsageFactory=${usageViewExpression(usageSource)};`),
   preferences:{get:async()=>prefs,set:async x=>Object.assign(prefs,x)},snapshot:async input=>({connection:'live',groups:[],preferences:prefs,speed:trajectoryMetrics({trajectory:{cascadeId:input.conversationId,generatorMetadata:[{chatModel:{streamingDuration:'2s',usage:{inputTokens:100,outputTokens:100,responseOutputTokens:100},chatStartMetadata:{contextWindowMetadata:{estimatedTokensUsed:1000,maxContextTokens:100000}}}}]}})})});
  ui.start();
  for(let i=0;i<Number(process.env.AG_PULSE_NAV_ROUNDS||5);i++){
   if(i){
    // Interrupt one initial navigation with a second, then let its DOM settle.
+   const loadingSeen=new Promise(resolve=>{onLoading=resolve;});
    const first=page.goto(base+`/loading?round=${i}`).catch(()=>{});
+   await loadingSeen;
    await page.goto(base+'/c/'+(i%2?'22222222-2222-2222-2222-222222222222':'11111111-1111-1111-1111-111111111111'),{waitUntil:'domcontentloaded'});await first;
   }
   await page.waitForFunction(()=>document.getElementById('ag-pulse-status-bar')?.shadowRoot.getElementById('tps').textContent==='50.0',null,{timeout:15000}).catch(async error=>{

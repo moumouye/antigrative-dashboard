@@ -3,8 +3,18 @@ on:
   push:
     branches:
       - '**'
+    paths-ignore:
+      - 'README.md'
+      - 'README.en.md'
+      - 'CHANGELOG.md'
+      - 'CHANGELOG.zh-CN.md'
+      - 'GITHUB_RELEASE.md'
+      - 'docs/assets/**'
   pull_request:
   workflow_call:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

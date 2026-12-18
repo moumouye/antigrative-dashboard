@@ -46,12 +46,25 @@ if(!commands){
   process.exit(2);
 }
 
+const shardArg=args.find(a=>a.startsWith('--shard='));
+let shardIndex=1,shardTotal=1;
+if(shardArg){
+  const m=/^--shard=(\d+)\/(\d+)$/.exec(shardArg);
+  if(!m||Number(m[1])<1||Number(m[2])<1||Number(m[1])>Number(m[2])){
+    console.error(`Invalid ${shardArg}. Expected --shard=K/N with 1 <= K <= N.`);
+    process.exit(2);
+  }
+  shardIndex=Number(m[1]);
+  shardTotal=Number(m[2]);
+}
+
+const sorted=[...commands].sort((a,b)=>priority(b)-priority(a));
+const queue=shardTotal>1?sorted.filter((_,idx)=>idx%shardTotal===shardIndex-1):sorted;
 const jobArg=args.find(a=>a.startsWith('--jobs='));
 const detected=typeof availableParallelism==='function'?availableParallelism():cpus().length;
 const requested=Number(jobArg?jobArg.slice(7):process.env.PULSE_UI_JOBS||Math.min(4,Math.max(2,detected)));
-const jobs=Math.max(1,Math.min(commands.length,Number.isFinite(requested)?requested:4));
+const jobs=Math.max(1,Math.min(queue.length||1,Number.isFinite(requested)?requested:4));
 
-const queue=[...commands].sort((a,b)=>priority(b)-priority(a));
 const total=queue.length;
 const startedAt=Date.now();
 const results=[];
@@ -93,5 +106,6 @@ async function worker(){
 
 await Promise.all(Array.from({length:jobs},()=>worker()));
 const totalSec=((Date.now()-startedAt)/1000).toFixed(1);
-console.log(`UI gates (${suite}): ${results.filter(r=>r.ok).length}/${total} passed in ${totalSec}s (jobs=${jobs})`);
+const shardSuffix=shardTotal>1?` shard ${shardIndex}/${shardTotal}`:'';
+console.log(`UI gates (${suite}${shardSuffix}): ${results.filter(r=>r.ok).length}/${total} passed in ${totalSec}s (jobs=${jobs})`);
 process.exit(failed?1:0);
