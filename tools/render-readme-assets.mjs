@@ -113,7 +113,7 @@ try{
     await page.goto(`${base}/fixture?lang=${lang}&scope=main&width=940`);await ready(page,'main','full');
     await page.locator('[data-card=cache]').click();await page.locator('#open-usage').click();
     if(kind!=='intro')await page.locator('#usage-intro-done').click();
-    if(kind==='details')await page.locator('#details-tab').click();
+    if(kind==='details')await page.locator('[data-scope=week]').click();
     await page.evaluate(()=>document.fonts.ready);await page.waitForTimeout(150);
     await page.locator('#usage-dashboard').screenshot({path:join(output,`usage-${kind}${suffix}.png`)});files.push(`usage-${kind}${suffix}.png`);
    }finally{await page.close();}

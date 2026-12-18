@@ -62,13 +62,19 @@ python manage.py install   # Linux / macOS 使用 python3
 </table>
 
 <table>
-<tr><th width="50%">每日 / 每周活跃热力图</th><th width="50%">模型用量明细与统计</th></tr>
+<tr><th width="50%">今日时段活跃与模型分档合并</th><th width="50%">本周 7 天精炼柱图</th></tr>
 <tr>
-<td width="50%">
-  <img src="docs/assets/usage-overview-zh.png?v=0.8.0" width="100%" alt="Token 活动概览热力图">
+<td width="50%" valign="top">
+  <img src="docs/assets/usage-overview-zh.png?v=0.8.23" width="100%" alt="今日时段活跃与模型分档合并视图">
 </td>
-<td width="50%">
-  <img src="docs/assets/usage-details-zh.png?v=0.8.0" width="100%" alt="模型用量柱状统计图">
+<td width="50%" valign="top">
+  <img src="docs/assets/usage-details-zh.png?v=0.8.23" width="100%" alt="本周 7 天模型用量统计柱图">
+</td>
+</tr>
+<tr><th colspan="2">年度 4×3 月度累计矩阵与历史模型折叠</th></tr>
+<tr>
+<td colspan="2" align="center">
+  <img src="docs/assets/usage-all-zh.png?v=0.8.23" width="76%" alt="年度 4×3 月度累计矩阵与历史模型折叠">
 </td>
 </tr>
 </table>
@@ -80,7 +86,10 @@ python manage.py install   # Linux / macOS 使用 python3
 - **🚀 实时性能监控**：精确计算加权每秒 Token 数（tok/s）、单次请求生成速度、首字延迟（TTFT）以及工具调用耗时。
 - **📊 额度精准把控**：清晰区分 Gemini、Claude/GPT 的 5 小时与每周额度，独立识别 Gemini 4 Argon 专属周额度，实时展示重置倒计时。
 - **🎯 深度缓存透明化**：以 DSH 风格展示未缓存输入、缓存读取与输出 Token，直观掌握当前请求的高速缓存命中率。
-- **📈 内置交互式看板**：点击即可呼出用量总览，支持日/周/月跨度筛选、按模型聚合消耗、查看 24 小时活跃走势图。
+- **📈 单页统一用量看板**：点击即可呼出一体化用量统计弹窗，支持 **今日 / 本周 / 本月 / 累计** 统一范围切换与日历精准跳转：
+  - **今日聚焦 + 0 点击累计总览**：默认展示今日 KPI、24 小时构成柱图与当日模型明细，上方常驻单行累计总览条，一键直达全量视图；
+  - **精炼时间切片与 4×3 月度矩阵**：周视图精炼呈现周一至周日 7 天柱图，月视图按自然周切分 4–5 周，累计视图以自然年 4×3 月度卡片矩阵呈现；
+  - **同价模型分档合并与点击独享筛选**：自动合并同一模型的 `High / Medium / Low / Thinking` 等同价分档并支持行内展开子行；点击「未缓存输入 / 缓存读取 / 输出」可单独查看对应构成（再点恢复全部），累计视图自动折叠低频老旧历史模型。
 - **🎨 智能自适应体验**：
   - **主题与语言**：无缝跟随 Antigravity 原生明暗主题；支持简体中文、繁體中文与英文并记住偏好。
   - **自适应紧凑布局**：窗口变窄时自动折叠为小图标并保持悬停交互，不遮挡输入区与功能按钮。

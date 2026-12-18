@@ -62,13 +62,19 @@ python manage.py install   # Use python3 on Linux / macOS
 </table>
 
 <table>
-<tr><th width="50%">Daily / Weekly Activity Heatmap</th><th width="50%">Model Breakdown & Analytics</th></tr>
+<tr><th width="50%">Today Hourly Activity &amp; Merged Model Tiers</th><th width="50%">7-Day Weekly Breakdown</th></tr>
 <tr>
-<td width="50%">
-  <img src="docs/assets/usage-overview.png?v=0.8.0" width="100%" alt="Token activity overview heatmap">
+<td width="50%" valign="top">
+  <img src="docs/assets/usage-overview.png?v=0.8.23" width="100%" alt="Today hourly activity and merged model tier sub-rows">
 </td>
-<td width="50%">
-  <img src="docs/assets/usage-details.png?v=0.8.0" width="100%" alt="Model usage breakdown chart">
+<td width="50%" valign="top">
+  <img src="docs/assets/usage-details.png?v=0.8.23" width="100%" alt="7-day weekly model usage stacked bar chart">
+</td>
+</tr>
+<tr><th colspan="2">Annual 4×3 Monthly Matrix &amp; Historical Model Folding</th></tr>
+<tr>
+<td colspan="2" align="center">
+  <img src="docs/assets/usage-all.png?v=0.8.23" width="76%" alt="Annual 4x3 monthly card matrix with folded historical models">
 </td>
 </tr>
 </table>
@@ -80,7 +86,10 @@ python manage.py install   # Use python3 on Linux / macOS
 - **🚀 Real-Time Performance**: Accurately tracks weighted tokens per second (tok/s), current request speed, time-to-first-token (TTFT), and tool invocation duration.
 - **📊 Precise Quota Tracking**: Distinguishes 5-hour and weekly quotas across Gemini and Claude/GPT models; uniquely identifies dedicated Gemini 4 Argon quotas with live reset countdown timers.
 - **🎯 Deep Cache Transparency**: DSH-style display of uncached inputs, cache reads, and output tokens, providing clear visibility into prompt cache hit rates.
-- **📈 Built-In Interactive Dashboard**: One click to open an integrated analytics window with day/week/month filters, model-level aggregations, and 24-hour activity breakdowns.
+- **📈 Unified Single-Page Usage Dashboard**: One click opens a unified analytics modal with **Today / Week / Month / All-time** scopes and a calendar date jump:
+  - **Today-First + Zero-Click Cumulative Strip**: Opens directly on today's KPIs, hourly stacked chart, and model breakdown, paired with a compact one-line all-time summary bar;
+  - **Focused Natural Windows & 4×3 Monthly Matrix**: Week view renders a crisp 7-day Mon–Sun chart, Month view splits into 4–5 calendar weeks, and All-time view presents a 4×3 annual monthly card matrix;
+  - **Merged Model Tiers & Solo Component Filtering**: Automatically merges same-priced `High / Medium / Low / Thinking` variants with inline expandable sub-rows; click `Uncached input / Cache read / Output` to isolate a single component (click again to restore), while older low-usage models fold cleanly in All-time view.
 - **🎨 Adaptive User Experience**:
   - **Themes & Languages**: Seamlessly adapts to Antigravity light/dark themes; supports English, Simplified Chinese, and Traditional Chinese with saved preferences.
   - **Compact Mode**: Automatically condenses into clean clickable icons on narrow windows without obstructing inputs or conversation controls.
