@@ -15,7 +15,15 @@ const extract=s=>s.slice(s.indexOf('module.exports = ')+17).trim().replace(/;$/,
 const composer=`<div class="rounded-composer"><div role="combobox" aria-label="Message input" contenteditable="true" class="editor"></div><div class="actions"><div class="left"><button aria-label="Add context">+</button><button data-testid="model-selector-trigger">Gemini</button></div><div class="right"><button aria-label="Send message">→</button></div></div></div>`;
 const html=`<!doctype html><meta charset="utf-8"><style>body{background:#181a1f;color:#eee;font:14px sans-serif}.rounded-composer{margin:200px auto;width:900px;padding:12px;background:#27292f}.editor{height:70px}.actions,.left,.right{display:flex;align-items:center;gap:6px}.left{flex:1;min-width:0}button{color:inherit;background:none;border:0;height:28px}</style><body><script>setTimeout(()=>document.body.insertAdjacentHTML('beforeend',${JSON.stringify(composer)}),400);</script>`;
 let onLoading=null;
-const server=createServer((req,res)=>{if((req.url||'').startsWith('/loading')){onLoading?.();onLoading=null;}res.setHeader('Content-Type','text/html;charset=utf-8');res.end(html);});
+const server=createServer((req,res)=>{
+  if((req.url||'').startsWith('/loading')){
+    onLoading?.();onLoading=null;
+    const timer=setTimeout(()=>{if(!res.writableEnded){res.setHeader('Content-Type','text/html;charset=utf-8');res.end(html);}},500);
+    req.on('close',()=>clearTimeout(timer));
+    return;
+  }
+  res.setHeader('Content-Type','text/html;charset=utf-8');res.end(html);
+});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const profile=await mkdtemp(join(tmpdir(),'ag-cold-start-'));
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE?pathToFileURL(process.env.PLAYWRIGHT_MODULE).href:'playwright');
