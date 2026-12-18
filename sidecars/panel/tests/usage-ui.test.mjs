@@ -3,16 +3,20 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { usageViewPath } from '../../../compat/usage-view.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const usageUiSource = readFileSync(join(__dirname, '../../../compat/usage-ui.cjs'), 'utf8');
+const usageUiSource = readFileSync(usageViewPath(), 'utf8');
 const inlineWidgetSource = readFileSync(join(__dirname, '../../../compat/inline-widget.cjs'), 'utf8');
 
-test('usage-ui CSS includes parallel horizontal layout for chart controls and date ranges', () => {
-  // Issue 1 & 2: .chart-controls and .range must be flex containers to display side-by-side
+test('usage-ui CSS includes unified Paradigm 4 scope bar, controls, cumulative strip, and month grid', () => {
   assert.ok(
-    usageUiSource.includes('.chart-controls{display:flex;align-items:center;gap:10px;flex-wrap:nowrap;white-space:nowrap}'),
-    'CSS must enforce flexbox for .chart-controls to keep period controls and year picker parallel'
+    usageUiSource.includes('.scope-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:10px 0 12px;padding-bottom:10px;border-bottom:1px solid var(--pulse-separator);flex-wrap:wrap}'),
+    'CSS must define .scope-bar header for unified Paradigm 4 scope controls'
+  );
+  assert.ok(
+    usageUiSource.includes('.chart-controls{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;white-space:nowrap}'),
+    'CSS must enforce flexbox for .chart-controls to keep range and date picker parallel'
   );
   assert.ok(
     usageUiSource.includes('.range{display:flex;align-items:center;gap:8px;flex-shrink:0;white-space:nowrap}'),
@@ -22,48 +26,92 @@ test('usage-ui CSS includes parallel horizontal layout for chart controls and da
     usageUiSource.includes('.range button{display:grid;place-items:center;width:24px;height:24px;padding:0;font-size:13px;line-height:1;border-radius:6px;border:1px solid var(--pulse-border);background:transparent;color:var(--pulse-muted)}'),
     'CSS must format range buttons neatly aligned with range label'
   );
-});
-
-test('usage-ui layout structure places day pills and range controls inside chart-controls', () => {
-  // Verify HTML markup structure
   assert.ok(
-    usageUiSource.includes('<div class="chart-controls"><div class="day-pills" id="day-pills"></div></div>'),
-    'Overview section must wrap day-pills in chart-controls'
-  );
-  assert.ok(
-    usageUiSource.includes('<div class="chart-controls"><div class="range">'),
-    'Details section must wrap range and period-controls in chart-controls'
-  );
-  assert.ok(
-    usageUiSource.includes('<div class="chart"><div class="axis" id="hourly-axis"></div><div class="plot" id="hourly-plot"></div></div>'),
-    'Overview section must have hourly-axis and hourly-plot'
+    usageUiSource.includes('.month-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:10px}'),
+    'CSS must define 4x3 .month-grid for all-time monthly overview'
   );
 });
 
-test('usage-ui filter strip has two distinct rows for components and models', () => {
+test('usage-ui layout structure uses single-page scope bar, cumulative strip, and unified chart/table', () => {
   assert.ok(
-    usageUiSource.includes('<div class="filter-strip"><div class="comp-filters" id="comp-filters"></div><div class="legend" id="legend"></div></div>'),
+    usageUiSource.includes('<div class="scope-bar"><div class="seg" id="scope-controls" role="tablist">'),
+    'Single-page dashboard must provide scope-controls in .scope-bar'
+  );
+  assert.ok(
+    usageUiSource.includes('<div class="cumulative-bar" id="cumulative-bar" hidden>'),
+    'Dashboard must include compact cumulative-bar strip'
+  );
+  assert.ok(
+    usageUiSource.includes('<div class="chart" id="main-chart"><div class="axis" id="axis"></div><div class="plot" id="plot"></div></div>'),
+    'Main chart must contain axis and plot'
+  );
+  assert.ok(
+    usageUiSource.includes('<div class="month-grid" id="month-grid" hidden></div>'),
+    'Dashboard must include month-grid container'
+  );
+});
+
+test('usage-ui filter strip renders flat color-coded component swatches and model legend dots', () => {
+  assert.ok(
+    usageUiSource.includes('<div class="filter-strip" id="filter-strip"><div class="comp-filters" id="comp-filters"></div><div class="legend" id="legend"></div></div>'),
     'Filter strip must contain comp-filters (row 1) and legend (row 2)'
   );
   assert.ok(
-    usageUiSource.includes('.filter-strip{display:flex;flex-direction:column;gap:8px;margin:0 0 18px}'),
+    usageUiSource.includes('.filter-strip{display:flex;flex-direction:column;gap:6px;margin:0 0 10px}'),
     'filter-strip must be a column layout separating components and models'
   );
   assert.ok(
-    usageUiSource.includes('.comp-filters,.legend{display:flex;flex-wrap:wrap;gap:4px 18px}'),
+    usageUiSource.includes('.comp-filters,.legend{display:flex;flex-wrap:wrap;gap:5px 14px;align-items:center}'),
     'comp-filters and legend must display flex items horizontally'
+  );
+  assert.ok(
+    usageUiSource.includes('.comp-filters .comp-swatch{width:8px;height:8px;border-radius:2px;display:inline-block;flex:none;background:var(--comp-color)}'),
+    'comp-filters must render explicit color swatches matching stacked bar segments'
+  );
+  assert.ok(
+    usageUiSource.includes('.tier-spacer{display:inline-block;width:16px;height:16px;flex:none}'),
+    'table rows without tiers must include spacer matching tier-toggle width for vertical alignment'
   );
 });
 
 test('usage-ui CSS applies strikethrough styling to excluded components and values', () => {
   assert.ok(
     usageUiSource.includes('.comp-filters button[aria-pressed=false],.legend button[aria-pressed=false]{opacity:.4;text-decoration:line-through}'),
-    'Toggled off filter buttons must have strikethrough styling'
+    'Toggled off component and legend filter buttons must have strikethrough styling'
   );
   assert.ok(
     usageUiSource.includes('.excluded-val{text-decoration:line-through;opacity:.38}'),
     'Excluded numeric metric values must have strikethrough styling'
   );
+});
+
+test('usage-ui component filter click solos the clicked component and restores all on second click', () => {
+  assert.ok(
+    usageUiSource.includes('const isSolo=!disabledComponents.has(key)&&compKeys.every(k=>k===key||disabledComponents.has(k));'),
+    'Component filter must support solo-isolate toggle on click'
+  );
+
+  const compKeys = ['uncached', 'cacheRead', 'output'];
+  const disabled = new Set();
+  function clickComponent(key) {
+    const isSolo = !disabled.has(key) && compKeys.every(k => k === key || disabled.has(k));
+    disabled.clear();
+    if (!isSolo) {
+      for (const other of compKeys) if (other !== key) disabled.add(other);
+    }
+  }
+
+  // Click cacheRead -> isolates cacheRead only
+  clickComponent('cacheRead');
+  assert.deepEqual([...disabled].sort(), ['output', 'uncached']);
+
+  // Click output -> switches solo to output only
+  clickComponent('output');
+  assert.deepEqual([...disabled].sort(), ['cacheRead', 'uncached']);
+
+  // Click output again -> restores all 3
+  clickComponent('output');
+  assert.deepEqual([...disabled], []);
 });
 
 test('usage-ui calculation accurately deducts unselected token components and cost', () => {
@@ -165,10 +213,10 @@ test('inline-widget recovers from icons-only to full density when free space is 
 });
 
 test('usage-ui Y-axis scaling avoids extra ticks and stays within maximum scale', () => {
-  // Extract getAxisScale from usage-ui.cjs
+  // Extract getAxisScale from the canonical usage view
   assert.ok(
     usageUiSource.includes('function getAxisScale(m){'),
-    'usage-ui.cjs must include getAxisScale helper function'
+    'Canonical usage view must include getAxisScale helper function'
   );
 
   function getAxisScale(m){
@@ -231,68 +279,21 @@ test('usage-ui Y-axis scaling avoids extra ticks and stays within maximum scale'
   }
 });
 
-test('usage-ui filters legend models to only those active in the current range, sorts by token usage, and deduplicates -n suffix', () => {
+test('usage-ui merges model effort tiers into base keys while tracking per-tier breakdown and folding old history', () => {
   assert.ok(
-    usageUiSource.includes('const visibleModels=[...new Set((value.models||[]).map(m=>m.replace(/-n$/,\'\')))].filter(m=>rangeModels.has(m)).sort((a,b)=>(rangeModelTotals.get(b)||0)-(rangeModelTotals.get(a)||0));'),
-    'usage-ui must filter visibleModels against rangeModels, sort by token usage descending, and deduplicate -n suffix'
+    usageUiSource.includes('function parseModelIdentity(rawModel){'),
+    'usage-ui must include parseModelIdentity helper for merging same-priced tiers'
   );
   assert.ok(
-    usageUiSource.includes('for(const model of visibleModels){'),
-    'usage-ui legend must only iterate over visibleModels active in the viewed range'
+    usageUiSource.includes('function getMonthWeekBuckets(anchor,filter=true){'),
+    'usage-ui must include getMonthWeekBuckets helper for 4-5 week month breakdown'
   );
   assert.ok(
-    usageUiSource.includes('const segments=visibleModels.filter(m=>!disabledModels.has(m)&&modelActiveTokens(bucket.models[m]||{})>0);'),
-    'usage-ui plot segments must only iterate over visibleModels'
-  );
-
-  // Functional test of range model filtering logic
-  const value = {
-    models: [
-      'Gemini 3.5 Flash',
-      'Gemini 3.6 Flash',
-      'Gemini 3.7 Flash',
-      'gemini-3.8-flash',
-      'gemini-3.8-flash-n',
-      'claude-opus-4-6-thinking'
-    ],
-    days: [
-      { date: '2026-08-15', models: { 'Gemini 3.6 Flash': { total: 1000, requests: 5 } } },
-      { date: '2026-10-04', models: { 'gemini-3.8-flash': { total: 5000, requests: 20 } } },
-      { date: '2026-10-15', models: { 'gemini-3.8-flash-n': { total: 10000, requests: 40 } } },
-      { date: '2026-10-16', models: { 'claude-opus-4-6-thinking': { total: 200, requests: 2 } } }
-    ]
-  };
-
-  const buckets = [{ from: '2026-10-01' }, { to: '2026-10-31' }];
-  const rangeStart = buckets[0].from, rangeEnd = buckets.at(-1).to;
-  const rangeModels = new Set();
-  const rangeModelTotals = new Map();
-  for (const day of value.days || []) {
-    if (day.date >= rangeStart && day.date <= rangeEnd) {
-      for (const [m, r] of Object.entries(day.models || {})) {
-        const model = m.replace(/-n$/, '');
-        if ((r.total || 0) > 0 || (r.requests || 0) > 0) rangeModels.add(model);
-        rangeModelTotals.set(model, (rangeModelTotals.get(model) || 0) + (r.total || 0));
-      }
-    }
-  }
-
-  const visibleModels = [...new Set((value.models || []).map(m => m.replace(/-n$/, '')))].filter(m => rangeModels.has(m)).sort((a,b) => (rangeModelTotals.get(b) || 0) - (rangeModelTotals.get(a) || 0));
-
-  assert.deepEqual(visibleModels, ['gemini-3.8-flash', 'claude-opus-4-6-thinking']);
-  assert.equal(visibleModels.includes('Gemini 3.5 Flash'), false, 'Unused 3.5 model must not be visible in October range');
-  assert.equal(visibleModels.includes('Gemini 3.6 Flash'), false, 'Unused 3.6 model must not be visible in October range');
-  assert.equal(visibleModels.includes('Gemini 3.7 Flash'), false, 'Unused 3.7 model must not be visible in October range');
-  assert.equal(visibleModels.filter(m => m === 'gemini-3.8-flash').length, 1, 'gemini-3.8-flash must be deduplicated to exactly 1 item');
-});
-
-test('usage-ui distinguishes recent active models from dormant trace models, hides zero-usage models in drilldown, and supports manual dismissal', () => {
-  assert.ok(
-    usageUiSource.includes('function isModelRecent(model){'),
+    usageUiSource.includes('function isModelRecent(baseKey){'),
     'usage-ui must include isModelRecent helper for recency-aware model evaluation'
   );
   assert.ok(
-    usageUiSource.includes('function isModelDormantTrace(model,rangeTotals,totalTokens){'),
+    usageUiSource.includes('function isModelDormantTrace(baseKey,rangeTotals,totalTokens){'),
     'usage-ui must include isModelDormantTrace helper for detecting dormant trace models'
   );
   assert.ok(
@@ -300,53 +301,59 @@ test('usage-ui distinguishes recent active models from dormant trace models, hid
     'usage-ui must completely hide models with zero usage in the focused slice'
   );
   assert.ok(
-    usageUiSource.includes('legend-trace-btn'),
-    'usage-ui must include trace toggle button for expanding/collapsing dormant trace models'
+    usageUiSource.includes('tier-toggle') && usageUiSource.includes('tier-subrow'),
+    'usage-ui must support expandable tier sub-rows inside merged model rows'
   );
   assert.ok(
-    usageUiSource.includes('legend-dismiss'),
-    'usage-ui must include dismiss button for manual model hiding'
+    usageUiSource.includes('history-fold-row'),
+    'usage-ui must support folding non-recent historical models beyond top 5 in cumulative view'
   );
 
-  // Recency vs Dormant Trace test
+  // Functional test of parseModelIdentity and tier merging
+  const normalizeKey = str => typeof str === 'string'
+    ? str.toLowerCase().trim()
+        .replace(/^https?:\/\/[^\/]+\//, '')
+        .replace(/^[~@]/, '')
+        .replace(/^(?:google|anthropic|openai)\//, '')
+        .replace(/:batch$/, '')
+        .replace(/-n$/, '')
+        .replace(/(?:\s*\((?:high|medium|low|thinking)\)|-(?:high|medium|low|thinking))+$/i, '')
+        .replace(/-(?:preview|latest)$/, '')
+        .replace(/\s+/g, '-')
+    : '';
+  function parseModelIdentity(rawModel) {
+    const raw = String(rawModel || '').trim().replace(/-n$/i, '');
+    if (!raw) return { baseKey: 'unknown', tier: null };
+    const tierMatch = raw.match(/(?:\s*\((high|medium|low|thinking)\)|-(high|medium|low|thinking))$/i);
+    const tierRaw = tierMatch ? (tierMatch[1] || tierMatch[2]) : null;
+    const tier = tierRaw ? (tierRaw[0].toUpperCase() + tierRaw.slice(1).toLowerCase()) : null;
+    const baseRaw = tierMatch ? raw.slice(0, tierMatch.index).trim() : raw;
+    const baseKey = (normalizeKey(baseRaw) || baseRaw.toLowerCase()).replace(/-(\d+)-(\d+)/g, '-$1.$2') || 'unknown';
+    return { baseKey, tier };
+  }
+
+  assert.deepEqual(parseModelIdentity('Gemini 3.8 Flash (High)'), { baseKey: 'gemini-3.8-flash', tier: 'High' });
+  assert.deepEqual(parseModelIdentity('Gemini 3.8 Flash (Medium)'), { baseKey: 'gemini-3.8-flash', tier: 'Medium' });
+  assert.deepEqual(parseModelIdentity('gemini-3.8-flash-n'), { baseKey: 'gemini-3.8-flash', tier: null });
+  assert.deepEqual(parseModelIdentity('claude-opus-4-6-thinking'), { baseKey: 'claude-opus-4.6', tier: 'Thinking' });
+  assert.deepEqual(parseModelIdentity('Claude Opus 4.6 (Thinking)'), { baseKey: 'claude-opus-4.6', tier: 'Thinking' });
+
+  // Functional test of Top-5 + recent history folding
   const today = '2026-10-20';
-  const days = [
-    { date: '2026-10-14', models: { 'claude-opus-4-6-thinking': { total: 250000, requests: 12 } } },
-    { date: '2026-10-18', models: { 'gemini-3.8-flash': { total: 100000000, requests: 200 } } },
-    { date: '2026-10-19', models: { 'gemini-3.8-flash': { total: 200000000, requests: 400 } } },
-    { date: '2026-10-20', models: {
-      'gemini-3.8-flash': { total: 300000000, requests: 600 },
-      'gpt-5-preview': { total: 50000, requests: 3 } // New model with very few tokens today!
-    } }
+  const cutoff = '2026-10-14'; // today - 6
+  const rowsData = [
+    { baseKey: 'm1', activeTokens: 500, recent: true },
+    { baseKey: 'm2', activeTokens: 400, recent: true },
+    { baseKey: 'm3', activeTokens: 300, recent: false },
+    { baseKey: 'm4', activeTokens: 200, recent: false },
+    { baseKey: 'm5', activeTokens: 100, recent: false },
+    { baseKey: 'm6-recent', activeTokens: 10, recent: true },
+    { baseKey: 'm7-old', activeTokens: 50, recent: false }
   ];
-
-  function isModelRecent(model, todayStr, daysArr) {
-    const cutoff = '2026-10-18'; // today - 2
-    for (const day of daysArr || []) {
-      if (day.date >= cutoff && day.date <= todayStr) {
-        const r = day.models?.[model] || day.models?.[model + '-n'];
-        if ((r?.total || 0) > 0 || (r?.requests || 0) > 0) return true;
-      }
-    }
-    return false;
-  }
-
-  function isModelDormantTrace(model, mTokens, totalTokens, todayStr, daysArr) {
-    if (isModelRecent(model, todayStr, daysArr)) return false;
-    const share = totalTokens > 0 ? mTokens / totalTokens : 0;
-    return share < 0.001;
-  }
-
-  const totalTokens = 600300000;
-  // 1. Claude Opus: last used Oct 14, silent for 6 days, share = 250K / 600M = 0.04% -> Dormant Trace!
-  assert.equal(isModelRecent('claude-opus-4-6-thinking', today, days), false);
-  assert.equal(isModelDormantTrace('claude-opus-4-6-thinking', 250000, totalTokens, today, days), true);
-
-  // 2. GPT-5 Preview: newly active today with only 50K tokens (0.008% share) -> Protected by recency!
-  assert.equal(isModelRecent('gpt-5-preview', today, days), true);
-  assert.equal(isModelDormantTrace('gpt-5-preview', 50000, totalTokens, today, days), false, 'New models used recently must never be classified as dormant trace');
-
-  // 3. Gemini 3.8 Flash: heavy usage and active today -> Not dormant trace!
-  assert.equal(isModelRecent('gemini-3.8-flash', today, days), true);
-  assert.equal(isModelDormantTrace('gemini-3.8-flash', 600000000, totalTokens, today, days), false);
+  const topKeys = new Set([...rowsData].sort((a, b) => b.activeTokens - a.activeTokens).slice(0, 5).map(x => x.baseKey));
+  const primary = rowsData.filter(x => topKeys.has(x.baseKey) || x.recent);
+  const archived = rowsData.filter(x => !topKeys.has(x.baseKey) && !x.recent);
+  assert.equal(primary.some(x => x.baseKey === 'm6-recent'), true, 'Recent low-volume model is kept visible');
+  assert.deepEqual(archived.map(x => x.baseKey), ['m7-old'], 'Old non-top-5 model is folded');
+  assert.ok(cutoff < today);
 });

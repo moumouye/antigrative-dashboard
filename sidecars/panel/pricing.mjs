@@ -40,14 +40,11 @@ export function normalizeKey(str) {
   return str.toLowerCase().trim()
     .replace(/^https?:\/\/[^\/]+\//, '')
     .replace(/^[~@]/, '')
-    .replace(/^google\//, '')
-    .replace(/^anthropic\//, '')
-    .replace(/^openai\//, '')
-    .replace(/-n$/, '')
-    .replace(/-thinking$/, '')
-    .replace(/-preview$/, '')
-    .replace(/-latest$/, '')
+    .replace(/^(?:google|anthropic|openai)\//, '')
     .replace(/:batch$/, '')
+    .replace(/-n$/, '')
+    .replace(/(?:\s*\((?:high|medium|low|thinking)\)|-(?:high|medium|low|thinking))+$/i, '')
+    .replace(/-(?:preview|latest)$/, '')
     .replace(/\s+/g, '-');
 }
 

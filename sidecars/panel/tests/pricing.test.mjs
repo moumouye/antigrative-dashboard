@@ -19,6 +19,10 @@ test('normalizeKey handles prefixes, suffixes, and punctuation consistently', ()
   assert.equal(normalizeKey('gemini-4-argon:batch'), 'gemini-4-argon');
   assert.equal(normalizeKey('~anthropic/claude-opus-latest'), 'claude-opus');
   assert.equal(normalizeKey('Claude 3.5 Sonnet'), 'claude-3.5-sonnet');
+  assert.equal(normalizeKey('Gemini 3.8 Flash (High)'), 'gemini-3.8-flash');
+  assert.equal(normalizeKey('Gemini 3.8 Flash (Medium)'), 'gemini-3.8-flash');
+  assert.equal(normalizeKey('Gemini 3.8 Flash (Low)'), 'gemini-3.8-flash');
+  assert.equal(normalizeKey('Claude Opus 4.6 (Thinking)'), 'claude-opus-4.6');
 });
 
 test('resolveModelPricing matches diverse model IDs and variations dynamically', () => {
@@ -39,6 +43,21 @@ test('resolveModelPricing matches diverse model IDs and variations dynamically',
   // Dash/dot variations
   assert.equal(resolveModelPricing('claude-opus-4-6', catalog)?.prompt, 0.000005);
   assert.equal(resolveModelPricing('claude-opus-4.6', catalog)?.prompt, 0.000005);
+
+  // Effort / thinking tier variations resolve to identical pricing
+  const flashHigh = resolveModelPricing('Gemini 3.8 Flash (High)', catalog);
+  const flashMed = resolveModelPricing('Gemini 3.8 Flash (Medium)', catalog);
+  const flashLow = resolveModelPricing('Gemini 3.8 Flash (Low)', catalog);
+  const flashN = resolveModelPricing('gemini-3.8-flash-n', catalog);
+  assert.deepEqual(flashHigh, flashMed);
+  assert.deepEqual(flashMed, flashLow);
+  assert.deepEqual(flashLow, flashN);
+  assert.equal(flashHigh?.prompt, 0.00000075);
+
+  const opusThinking = resolveModelPricing('Claude Opus 4.6 (Thinking)', catalog);
+  const opusBase = resolveModelPricing('claude-opus-4-6', catalog);
+  assert.deepEqual(opusThinking, opusBase);
+  assert.equal(opusThinking?.prompt, 0.000005);
 
   // Unknown model returns null cleanly
   assert.equal(resolveModelPricing('unknown-future-model-xyz', catalog), null);

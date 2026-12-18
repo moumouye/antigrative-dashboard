@@ -106,32 +106,32 @@ try{
   await v(`v.getElementById('usage-intro-done').click()`);
   await until(`(()=>{const sr=document.getElementById('ag-pulse-status-bar').shadowRoot;const v=sr.getElementById('usage-dashboard').firstElementChild.shadowRoot;return v.getElementById('usage-intro').hidden;})()`,'intro dismissed');
 
-  assert.ok(await v(`v.querySelectorAll('#hourly-plot .bar-column').length`)>=1,'hourly bars render');
-  assert.ok((await v(`v.getElementById('hourly-summary').textContent`)).includes('峰值'),'peak summary');
+  assert.ok(await v(`v.querySelectorAll('#plot .bar-column').length`)>=1,'hourly bars render in default day scope');
+  assert.ok((await v(`v.getElementById('section-summary').textContent`)).includes('峰值'),'peak summary');
   assert.ok((await v(`v.getElementById('totals').textContent`)).includes('¥'),'cost rendered in CNY');
+  assert.equal(await v(`v.getElementById('cumulative-bar').hidden`),false,'compact cumulative strip visible in day scope');
   assert.equal(await v(`!!v.getElementById('locale')||!!v.querySelector('.eyebrow')`),false,'no duplicate language toggle or English eyebrow');
   assert.equal(await evaluate(`metricsRequests.some(r=>r.usageSync===true)`),false,'opening a populated ledger never restarts a full import');
   assert.equal(await v(`v.getElementById('alert').hidden`),true,'retrying reads are sync status, not a warning');
   assert.ok((await v(`v.getElementById('timezone').textContent`)).includes('正在同步历史'),'retrying status shown in timezone footer');
-  assert.equal(await v(`v.getElementById('note').hidden`),true,'the overview stays free of historical footnotes');
+  assert.equal(await v(`v.getElementById('note').hidden`),true,'day scope stays free of historical footnotes');
+  assert.ok(await v(`v.querySelectorAll('#table-body tr').length`)>=1,'day model breakdown table renders');
 
-  const peakBefore=await v(`v.getElementById('hourly-summary').textContent`);
+  const peakBefore=await v(`v.getElementById('section-summary').textContent`);
   await evaluate(`testData.days[testData.days.length-1].hours[9].total=999999999`);
   await sleep(4000);
-  assert.notEqual(await v(`v.getElementById('hourly-summary').textContent`),peakBefore,'an open window refreshes on its own');
-  const fitOverview=await v(`(()=>{const p=v.querySelector('.page');return {scroll:p.scrollHeight,client:p.clientHeight};})()`);
-  assert.ok(fitOverview.scroll<=fitOverview.client+2,`overview must fit without scrolling (${fitOverview.scroll}>${fitOverview.client})`);
+  assert.notEqual(await v(`v.getElementById('section-summary').textContent`),peakBefore,'an open window refreshes on its own');
+  const fitDay=await v(`(()=>{const p=v.querySelector('.page');return {scroll:p.scrollHeight,client:p.clientHeight};})()`);
+  assert.ok(fitDay.scroll<=fitDay.client+2,`day view must fit without scrolling (${fitDay.scroll}>${fitDay.client})`);
   const shot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
   await writeFile('/tmp/ag-usage-new.png',Buffer.from(shot.result.data,'base64'));
 
-  await v(`v.getElementById('details-tab').click()`);
-  await until(`(()=>{const sr=document.getElementById('ag-pulse-status-bar').shadowRoot;const v=sr.getElementById('usage-dashboard').firstElementChild.shadowRoot;return !v.getElementById('details').hidden;})()`,'details tab');
-  assert.ok(await v(`v.querySelectorAll('.bar-column').length`)>=28,'detail chart bars');
-  assert.ok(await v(`v.querySelectorAll('#table-body tr').length`)>=1,'table rows');
+  await v(`v.querySelector('[data-scope="week"]').click()`);
+  await until(`(()=>{const sr=document.getElementById('ag-pulse-status-bar').shadowRoot;const v=sr.getElementById('usage-dashboard').firstElementChild.shadowRoot;return v.querySelectorAll('#plot .bar-column').length===7;})()`,'week scope 7 bars');
+  assert.ok(await v(`v.querySelectorAll('#table-body tr').length`)>=1,'week table rows');
   assert.equal(await v(`v.querySelectorAll('#comp-filters button').length`),3,'component filters');
-  assert.ok((await v(`v.getElementById('note').textContent`)).includes('时间未知'),'only genuinely missing timestamps are footnoted');
-  const fitDetails=await v(`(()=>{const p=v.querySelector('.page');return {scroll:p.scrollHeight,client:p.clientHeight};})()`);
-  assert.ok(fitDetails.scroll<=fitDetails.client+2,`details must fit without scrolling (${fitDetails.scroll}>${fitDetails.client})`);
+  const fitWeek=await v(`(()=>{const p=v.querySelector('.page');return {scroll:p.scrollHeight,client:p.clientHeight};})()`);
+  assert.ok(fitWeek.scroll<=fitWeek.client+2,`week view must fit without scrolling (${fitWeek.scroll}>${fitWeek.client})`);
 
   const before=await v(`v.getElementById('totals').textContent`);
   await v(`v.querySelector('#comp-filters button').click()`);
@@ -141,11 +141,20 @@ try{
 
   const costCell=await v(`(v.querySelector('#table-body tr td:last-child')?.textContent)||''`);
   assert.ok(costCell.includes('¥'),'table cost column');
+
+  await v(`v.querySelector('[data-scope="month"]').click()`);
+  await until(`(()=>{const sr=document.getElementById('ag-pulse-status-bar').shadowRoot;const v=sr.getElementById('usage-dashboard').firstElementChild.shadowRoot;const n=v.querySelectorAll('#plot .bar-column').length;return n>=4&&n<=5;})()`,'month scope 4-5 week bars');
+
+  await v(`v.querySelector('[data-scope="all"]').click()`);
+  await until(`(()=>{const sr=document.getElementById('ag-pulse-status-bar').shadowRoot;const v=sr.getElementById('usage-dashboard').firstElementChild.shadowRoot;return v.querySelectorAll('#month-grid .month-card').length===12;})()`,'all scope 12 month cards');
+  assert.equal(await v(`v.getElementById('cumulative-bar').hidden`),true,'cumulative strip hidden when already in all scope');
+  assert.ok((await v(`v.getElementById('note').textContent`)).includes('时间未知'),'only genuinely missing timestamps are footnoted in all scope');
+
   await evaluate(`testData={...testData,partialRequests:1,retryingConversations:0,missingConversations:0};testData.requests++;`);
   await v(`v.getElementById('refresh').click()`);
   await until(`(()=>{const sr=document.getElementById('ag-pulse-status-bar').shadowRoot;const v=sr.getElementById('usage-dashboard').firstElementChild.shadowRoot;return !v.getElementById('alert').hidden;})()`,'partial requests alert');
 
-  console.log(JSON.stringify({gate:'usage-ui',browser:chrome.replace('/Contents/MacOS/', ' '),checks:['entry','intro','single language control','no import on open','hourly chart','peak summary','live refresh','CNY cost','undated footnote','details tab','table','component filter'],passed:true,pageErrors:errors}));
+  console.log(JSON.stringify({gate:'usage-ui',browser:chrome.replace('/Contents/MacOS/', ' '),checks:['entry','intro','single language control','no import on open','day hourly chart','peak summary','live refresh','CNY cost','week 7 bars','month 4-5 bars','all 12 month cards','undated footnote','table','component filter'],passed:true,pageErrors:errors}));
   assert.deepEqual(errors,[]);
 }finally{
   try{ws?.close();}catch{}
