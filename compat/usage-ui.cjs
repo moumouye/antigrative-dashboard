@@ -328,7 +328,7 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     const titleStr=bucket.label||(bucket.from===bucket.to?bucket.from:bucket.from+' – '+bucket.to);
     const activeTotal=Object.entries(bucket.models||{}).reduce((s,[m,r])=>disabledModels.has(m)?s:s+modelActiveTokens(r),0);
     tip.replaceChildren(node('div','tip-title',titleStr),node('strong','',full(activeTotal)+' Token'),node('div','muted',w(`${bucket.requests} 次请求`,`${bucket.requests} requests`)));
-    for(const [baseKey,r]of Object.entries(bucket.models||{}).filter(([m])=>!disabledModels.has(m)&&modelActiveTokens(r)>0).sort((a,b)=>modelActiveTokens(b[1])-modelActiveTokens(a[1]))){
+    for(const [baseKey,r]of Object.entries(bucket.models||{}).filter(([m,mr])=>!disabledModels.has(m)&&modelActiveTokens(mr)>0).sort((a,b)=>modelActiveTokens(b[1])-modelActiveTokens(a[1]))){
       const row=node('div','tip-model'+(activeModel?(activeModel===baseKey?' active':' dimmed'):'')),label=node('span',''),dot=node('i','dot'),mActive=modelActiveTokens(r),amount=node('span','',compact(mActive));
       dot.style.setProperty('--model-color',color(baseKey));
       label.append(dot,document.createTextNode(r.baseName||modelName(baseKey)));

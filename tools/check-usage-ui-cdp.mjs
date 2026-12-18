@@ -130,6 +130,10 @@ try{
   await until(`(()=>{const sr=document.getElementById('ag-pulse-status-bar').shadowRoot;const v=sr.getElementById('usage-dashboard').firstElementChild.shadowRoot;return v.querySelectorAll('#plot .bar-column').length===7;})()`,'week scope 7 bars');
   assert.ok(await v(`v.querySelectorAll('#table-body tr').length`)>=1,'week table rows');
   assert.equal(await v(`v.querySelectorAll('#comp-filters button').length`),3,'component filters');
+  const segPos=await v(`(()=>{const stacks=[...v.querySelectorAll('.stack')].filter(s=>s.querySelector('.bar-segment'));const r=stacks.at(-1).querySelector('.bar-segment').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};})()`);
+  await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:segPos.x,y:segPos.y});
+  await sleep(100);
+  assert.equal(await v(`!v.getElementById('tip').hidden&&!!v.querySelector('#tip .tip-model.active')`),true,'hovering week bar segment shows active model tooltip');
   const fitWeek=await v(`(()=>{const p=v.querySelector('.page');return {scroll:p.scrollHeight,client:p.clientHeight};})()`);
   assert.ok(fitWeek.scroll<=fitWeek.client+2,`week view must fit without scrolling (${fitWeek.scroll}>${fitWeek.client})`);
 
