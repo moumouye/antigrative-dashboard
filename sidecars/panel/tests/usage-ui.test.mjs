@@ -51,6 +51,23 @@ test('usage-ui layout structure uses single-page scope bar, cumulative strip, an
   );
 });
 
+test('usage-ui static setMarkup templates only use tags allowed by IDE Trusted Types surface', () => {
+  const surfaceSource = readFileSync(join(__dirname, '../../../ide/surface.cjs'), 'utf8');
+  const tagListMatch = surfaceSource.match(/const tags=new Set\('([^']+)'\.split\(' '\)\)/);
+  assert.ok(tagListMatch, 'ide/surface.cjs must define allowed template tags');
+  const allowedTags = new Set(tagListMatch[1].split(' '));
+  for (const match of usageUiSource.matchAll(/setMarkup\([^,]+,\s*(['"`])([\s\S]*?)\1\s*\)/g)) {
+    const markup = match[2];
+    for (const tagMatch of markup.matchAll(/<\/?([a-z][\w-]*)(?=[\s>\/])/gi)) {
+      const tag = tagMatch[1].toLowerCase();
+      assert.ok(
+        allowedTags.has(tag),
+        `setMarkup template in the usage view uses <${tag}> which is rejected by ide/surface.cjs Trusted Types parser`
+      );
+    }
+  }
+});
+
 test('usage-ui filter strip renders flat color-coded component swatches and model legend dots', () => {
   assert.ok(
     usageUiSource.includes('<div class="filter-strip" id="filter-strip"><div class="comp-filters" id="comp-filters"></div><div class="legend" id="legend"></div></div>'),

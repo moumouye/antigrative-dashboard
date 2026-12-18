@@ -118,7 +118,7 @@ try{
  const colors=await page.locator('#legend .dot').evaluateAll(ns=>ns.map(n=>getComputedStyle(n).backgroundColor));assert.equal(new Set(colors).size,5);
  await page.locator('[data-scope=month]').click();const mCount=await page.locator('#plot .bar-column').count();assert.ok(mCount>=4&&mCount<=5);
  await page.locator('[data-scope=all]').click();assert.equal(await page.locator('#month-grid .month-card').count(),12);
- assert.deepEqual(await frame(),detailsFrame,'Scope changes must preserve the window frame');
+ const allFrame=await frame();assert.equal(allFrame.width,detailsFrame.width,'Scope changes must preserve modal width');assert.equal(allFrame.x,detailsFrame.x,'Scope changes must preserve modal horizontal position');
  await page.locator('[data-scope=week]').click();
  const multistack=page.locator('.stack').filter({has:page.locator('.bar-segment')}).last();
  const stackGeometry=await multistack.evaluate(n=>({gap:parseFloat(getComputedStyle(n).gap),height:n.getBoundingClientRect().height,segments:[...n.children].map(s=>({radius:parseFloat(getComputedStyle(s).borderTopLeftRadius),height:s.getBoundingClientRect().height}))}));

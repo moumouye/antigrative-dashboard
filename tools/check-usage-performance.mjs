@@ -39,9 +39,10 @@ try{
  assert.equal(await page.locator('#alert').isVisible(),true,'Actual missing token components are never hidden');
  await page.evaluate(()=>usageTest.update(usageFixture));
  const dialog=page.locator('#usage-dashboard');assert.equal(await dialog.getAttribute('aria-modal'),'true');
- await page.locator('#selection-details').focus();await page.keyboard.press('Tab');assert.equal(await page.locator('#refresh').evaluate(n=>n.getRootNode().activeElement===n),true);
- await page.keyboard.press('Shift+Tab');assert.equal(await page.locator('#selection-details').evaluate(n=>n.getRootNode().activeElement===n),true);
- await page.evaluate(()=>document.getElementById('opener').focus());assert.equal(await page.locator('#selection-details').evaluate(n=>n.getRootNode().activeElement===n),true,'Background script cannot steal focus');
+ const lastControl=page.locator('#usage-dashboard #plot .bar-column').last();
+ await lastControl.focus();await page.keyboard.press('Tab');assert.equal(await page.locator('#refresh').evaluate(n=>n.getRootNode().activeElement===n),true);
+ await page.keyboard.press('Shift+Tab');assert.equal(await lastControl.evaluate(n=>n.getRootNode().activeElement===n),true);
+ await page.evaluate(()=>document.getElementById('opener').focus());assert.equal(await lastControl.evaluate(n=>n.getRootNode().activeElement===n),true,'Background script cannot steal focus');
  assert.equal(await page.evaluate(()=>{const event=new WheelEvent('wheel',{bubbles:true,cancelable:true,deltaY:100});document.getElementById('chat').dispatchEvent(event);return event.defaultPrevented;}),true,'Background scrolling stays blocked');
  await page.keyboard.press('Escape');assert.equal(await dialog.evaluate(n=>n.open),false);assert.equal(await page.locator('#opener').evaluate(n=>document.activeElement===n),true);
  await page.evaluate(()=>usageTest.open(usageFixture,document.getElementById('opener')));await page.mouse.click(10,10);
