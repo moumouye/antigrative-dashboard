@@ -4,6 +4,14 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 ---
 
+## 0.8.23 — 2026-12-18
+
+- Unify the usage modal into a single-page Paradigm 4 dashboard (`Today / Week / Month / All-time`) with a native calendar date jump picker (`#date-jump-input`), eliminating dual-tab duplication and scope mismatches.
+- Default the KPI bar to Today's metrics (with a dedicated estimated cost card) paired with a compact zero-click cumulative overview strip (`All-time →`).
+- Refine time horizons to fixed natural slices: 24-hour stacked bars (`Today`), 7-day Mon–Sun columns (`Week`), 4–5 calendar week columns (`Month`), and a 4×3 annual monthly card matrix (`All-time`) with Top-5 + recent historical model folding.
+- Merge same-priced model effort tiers (`High / Medium / Low / Thinking`) via `parseModelIdentity()` and updated `normalizeKey()` (including `anthropic/claude-sonnet-5` pricing sync), adding inline expandable tier sub-rows and vertical alignment spacers.
+- Restyle token composition filters (`Uncached input` blue / `Cache read` green / `Output` orange) as flat color-coded swatches with solo-isolate click toggling (click again to restore all; `Option/Alt + click` for individual toggling).
+
 ## 0.8.22 — 2026-12-07
 
 - Normalize 0-byte `.db-wal` files created by SQLite WAL-mode read opens as absent WAL in `discoverLocalConversations`, preventing false concurrent-modification rejections during historical backfill while keeping non-empty WAL write detection intact.
